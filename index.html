@@ -2954,22 +2954,6 @@ const BQ_OFFTOPIC_RX = /(سلف|الأجرة|أجرة|مورد|فاتور|عمي
 function _isAgentQ(q){ q = String(q || ''); return /^\s*(يا\s+)?(ال)?(عليو[ةهاى]?|وكيل)(?![\u0621-\u064A])/.test(q) || /^\s*(agent|alioua|aliwa)\b/i.test(q); }
 function _bqHasBlock(m){ return !!(m && m.role !== 'user' && typeof m.text === 'string' && m.text.indexOf('```bordereau') >= 0); }
 function _bqLastUserText(msgs){ const u = (msgs || []).slice().reverse().find(m=> m && m.role === 'user' && String(m.text || '').trim()); return u ? String(u.text) : ''; }
-var _bqStickyUntil = 0;
-function _bqWanted(msgs, q, asAgent){
-  q = String(q || '');
-  let hit = false;
-  if(BQ_STRONG_RX.test(q)) hit = true;      // المتري كيبدا غير ملي المستخدم كيطلبو صراحة (متري / métré / كميات...): إرسال البلان وحدو ما كيفعّلوش
-  else if(!BQ_OFFTOPIC_RX.test(q) && !BQ_STATUS_RX.test(q)){
-    // وضع «لاصق»: ملي عليوة خدّام على المتري (جدول ولا ذاكرة ولا رد بـ«🧠 عليوة:» فآخر 24 رسالة، ولا فآخر ساعة ونصف)، كل رسالة موالية كتبقى فنفس الوضع باش ما يرجعش يبدا من الصفر
-    const hadMetre = (msgs || []).slice(-24).some(m=> m && m.role !== 'user' && typeof m.text === 'string' && (m.text.indexOf('```bordereau') >= 0 || m.text.indexOf('```memoire') >= 0 || /^\s*(?:🤖[^\n]*\n+)?\s*🧠\s*عليوة\s*:/.test(m.text)));
-    if(hadMetre || (Date.now() < _bqStickyUntil && q.trim())) hit = true;
-  }
-  if(hit) _bqStickyUntil = Math.max(_bqStickyUntil, Date.now() + 90 * 60000);
-  return hit;
-}
-function _metreurActive(msgs){
-  try{ if(typeof currentRole !== 'undefined' && currentRole !== 'admin') return false; const q = _bqLastUserText(msgs); return _bqWanted(msgs, q, _isAgentQ(q)); }catch(e){ return false; }
-}
 // آخر جدول متري حسبو التطبيق كيتزاد للبرومت: أسئلة المتابعة كتتجاوب من الأرقام الدقيقة
 function _bqContext(msgs){
   try{
@@ -3470,6 +3454,734 @@ const BQ_RULE_RAW = `
 «🧠 عليوة:» + سطر ولا سطرين (شنو كتحسب ومن أي صفحات) ← كتلة bordereau وحدة ← كتلة memoire (إلا كاين جديد يستاحق الحفظ) ← فالأخير أقصى 3 أسطر: فرضية استعملتيها، ولا سؤال واحد إلا وقعتي فمشكل، ولا «نكمل بـ ...؟». ما تعاودش الأرقام والمجاميع فالكلام (التطبيق كيعرضهم)، وما تدير حتى جدول Markdown. إلا كان الطلب سؤال عادي ماشي متري، جاوب عادي بلا كتل.`;
 const BQ_RULE = BQ_RULE_RAW.replace(/§§§/g, '```');
 
+/* =====================================================================
+   الجدولة الزمنية (Gantt) ديال عليوة — محرك الحساب
+   النموذج كيعطي المهام والمدد والتبعيات؛ التطبيق هو اللي كيحسب التواريخ والمسار الحرج والتأخر والسيناريوهات.
+   ===================================================================== */
+const GT_DAY = 86400000;
+function _gtDate(s){ const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || '')); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : null; }
+function _gtIso(ms){ const d = new Date(ms); return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0'); }
+function _gtFr(ms){ return ms == null ? '' : frDate(_gtIso(ms)); }
+function _gtCalendar(fromMs, week, hol, horizon){
+  const days = [];
+  for(let i = 0; i < horizon; i++){
+    const ms = fromMs + i * GT_DAY, dow = new Date(ms).getUTCDay();
+    const work = week >= 7 ? true : (week === 6 ? dow !== 0 : (dow !== 0 && dow !== 6));
+    if(work && !hol.has(ms)) days.push(ms);
+  }
+  return {
+    days: days,
+    idx: function(ms){ let lo = 0, hi = days.length - 1, ans = days.length - 1; while(lo <= hi){ const mid = (lo + hi) >> 1; if(days[mid] >= ms){ ans = mid; hi = mid - 1; } else lo = mid + 1; } return ans; },
+    at: function(i){ return days[Math.min(Math.max(i, 0), days.length - 1)]; }
+  };
+}
+// "T3" = FS, "T3+2" = FS + 2 jours, "T3-3" = chevauchement, "T3:SS+2", "T3:FF"
+function _gtDep(x){
+  if(x && typeof x === 'object'){ const id = String(x.id || x.t || '').trim(); return id ? {id: id, type: /^(SS|FF)$/i.test(x.type || '') ? String(x.type).toUpperCase() : 'FS', lag: Math.round(_mNum(x.lag != null ? x.lag : x.decalage) || 0)} : null; }
+  const m = /^([A-Za-z0-9_.]+)(?::(FS|SS|FF))?([+-]\d+)?$/i.exec(String(x == null ? '' : x).replace(/\s+/g, ''));
+  return m ? {id: m[1], type: (m[2] || 'FS').toUpperCase(), lag: m[3] ? parseInt(m[3], 10) : 0} : null;
+}
+function _gtParseDeps(a){ return (Array.isArray(a) ? a : (a == null || a === '' ? [] : [a])).map(_gtDep).filter(Boolean); }
+
+// الحساب الأساسي (CPM): الأيام فهاد الدالة هي أيام عمل (index فالتقويم)
+function _gtCPM(tasks, startIdx){
+  const byId = {}; tasks.forEach(t=> { byId[t.id] = t; });
+  const active = tasks.filter(t=> !t.done), succ = {}, indeg = {};
+  active.forEach(t=>{ succ[t.id] = []; indeg[t.id] = 0; });
+  active.forEach(t=>{
+    t.depsA = t.deps.filter(d=> byId[d.id] && !byId[d.id].done && d.id !== t.id);
+    t.depsA.forEach(d=>{ indeg[t.id]++; succ[d.id].push({s: t, d: d}); });
+  });
+  const order = [], q = active.filter(t=> indeg[t.id] === 0);
+  while(q.length){ const t = q.shift(); order.push(t); succ[t.id].forEach(e=>{ if(--indeg[e.s.id] === 0) q.push(e.s); }); }
+  active.forEach(t=>{ t.cyc = order.indexOf(t) < 0; });
+  order.forEach(t=>{
+    let es = startIdx;
+    if(!t.started){ t.depsA.forEach(d=>{ const p = byId[d.id]; if(p.cyc) return; const v = d.type === 'SS' ? p.es + d.lag : (d.type === 'FF' ? p.ef + d.lag - t.d + 1 : p.ef + 1 + d.lag); if(v > es) es = v; }); }
+    t.es = es; t.ef = es + Math.max(1, t.d) - 1;
+  });
+  let fin = startIdx - 1; order.forEach(t=>{ if(t.ef > fin) fin = t.ef; });
+  order.slice().reverse().forEach(t=>{
+    let lf = fin;
+    succ[t.id].forEach(e=>{
+      const s = e.s, d = e.d; if(s.cyc || s.started) return;
+      const v = d.type === 'SS' ? s.ls - d.lag + t.d - 1 : (d.type === 'FF' ? s.lf - d.lag : s.ls - 1 - d.lag);
+      if(v < lf) lf = v;
+    });
+    t.lf = lf; t.ls = lf - t.d + 1; t.float = t.ls - t.es; t.crit = t.float <= 0;
+  });
+  return {finIdx: fin, order: order, cyc: active.filter(t=> t.cyc)};
+}
+function _gtNum(v){ const x = _mNum(v); return x === null ? null : x; }
+
+// جدولة وحدة (أساس ولا سيناريو): كنكلونو المهام ونطبقو العوامل والتقويم
+function _gtBuild(defs, ctx, o){
+  o = o || {};
+  const week = o.week || ctx.week, cal = ctx.cal(week), f = o.factors || {};
+  const tasks = defs.map(d=>{
+    const t = Object.assign({}, d); t.deps = (o.deps && o.deps[d.id]) ? o.deps[d.id] : d.deps;
+    const fac = Math.min(3, Math.max(1, +f[d.id] || 1), d.renfort_max || 3);
+    t.factor = fac;
+    t.d = d.done ? 0 : Math.max(1, Math.ceil((o.dur && o.dur[d.id] != null ? o.dur[d.id] : d.dRem) / fac));
+    return t;
+  });
+  const startIdx = cal.idx(ctx.mode === 'rattrapage' ? ctx.todayMs : ctx.startMs);
+  const r = _gtCPM(tasks, startIdx);
+  tasks.forEach(t=>{ if(!t.done && !t.cyc){ t.startMs = cal.at(t.es); t.endMs = cal.at(t.ef); } });
+  const finishMs = r.order.length ? cal.at(r.finIdx) : null;
+  const delay = (ctx.deadlineMs != null && finishMs != null) ? Math.round((finishMs - ctx.deadlineMs) / GT_DAY) : null;
+  return {tasks: tasks, finishMs: finishMs, delay: delay, cyc: r.cyc, week: week, cp: tasks.filter(t=> t.crit && !t.done && !t.cyc).map(t=> t.id), startMs: tasks.reduce((m, t)=> t.startMs != null && (m == null || t.startMs < m) ? t.startMs : m, null)};
+}
+
+// معايرة المدد على الأجل التعاقدي: كنضربو كل المدد فمعامل k حتى يوصل الإنجاز للأجل بالضبط (تقسيم مدة العقد على البنود)
+function _gtFit(defs, ctx){
+  const run = k=>{ const dur = {}; defs.forEach(d=>{ dur[d.id] = d.fixe ? d.dRem : Math.max(1, Math.round(d.dRem * k)); }); return {dur: dur, s: _gtBuild(defs, ctx, {dur: dur})}; };
+  const target = ctx.deadlineMs; let lo = 0.02, hi = 20, best = run(lo);
+  if(best.s.finishMs == null || best.s.finishMs > target) return {ok: false, k: lo, res: best};
+  for(let i = 0; i < 48; i++){ const mid = (lo + hi) / 2, r = run(mid); if(r.s.finishMs != null && r.s.finishMs <= target){ lo = mid; best = r; } else hi = mid; }
+  // الأيام الباقية كنوزعوها على المهام الحرجة اللي كتأثر فعلاً على الإنجاز (بالتناسب مع مدتها)، حتى يوصل الأجل
+  let guard = 0; const locked = {};
+  while(guard++ < 600 && best.s.finishMs < target){
+    const cands = best.s.tasks.filter(t=> t.crit && !t.fixe && !locked[t.id]).sort((x, y)=> ((best.dur[x.id] || x.d) / (x.dRem || 1)) - ((best.dur[y.id] || y.d) / (y.dRem || 1)) || y.d - x.d);
+    if(!cands.length) break;
+    let moved = false;
+    for(let i = 0; i < cands.length && !moved; i++){
+      const c = cands[i], dur = Object.assign({}, best.dur); dur[c.id] = (dur[c.id] || c.d) + 1;
+      const s2 = _gtBuild(defs, ctx, {dur: dur});
+      if(s2.finishMs != null && s2.finishMs <= target && s2.finishMs > best.s.finishMs){ best = {dur: dur, s: s2}; moved = true; }
+      else locked[c.id] = 1;
+    }
+    if(!moved) break;
+  }
+  return {ok: true, k: lo, res: best};
+}
+
+// ضغط تدريجي للمهام الحرجة: كنزيدو الفرق (renfort) واحد واحد حتى maxF، وإلا ما كفاش كنزيدو 7/7
+function _gtAutoLevel(defs, ctx, maxF, week){
+  const steps = [1.25, 1.5, 2].filter(x=> x <= maxF + 1e-9), factors = {};
+  const ev = f=> _gtBuild(defs, ctx, {factors: f, week: week});
+  let s = ev(factors), guard = 0;
+  while(ctx.deadlineMs != null && s.finishMs != null && s.finishMs > ctx.deadlineMs && guard++ < 160){
+    let best = null;
+    s.tasks.filter(t=> t.crit && !t.done && !t.fixe && (factors[t.id] || 1) < Math.min(maxF, t.renfort_max || maxF) - 1e-9).forEach(t=>{
+      const cur = factors[t.id] || 1, nxt = steps.find(x=> x > cur + 1e-9) || maxF, f2 = Object.assign({}, factors); f2[t.id] = nxt;
+      const s2 = ev(f2); if(s2.finishMs == null || s2.finishMs >= s.finishMs) return;
+      const gain = s.finishMs - s2.finishMs, score = gain / (nxt - cur);   // أحسن ربح لكل زيادة فالتعزيز
+      if(!best || score > best.score + 1e-9 || (Math.abs(score - best.score) < 1e-9 && cur < best.cur)) best = {id: t.id, f: nxt, s: s2, score: score, cur: cur};
+    });
+    if(!best) break;
+    factors[best.id] = best.f; s = best.s;
+  }
+  return {factors: factors, week: week, s: s, actions: Object.keys(factors).map(id=> ({t: id, f: factors[id]}))};
+}
+function _gtAutoSet(defs, ctx){
+  const out = [], push = (nom, fr, note, r)=>{ const prev = out.length ? out[out.length - 1].r.s.finishMs : null; if(!r.actions.length && r.week === ctx.week) return; if(prev != null && r.s.finishMs != null && r.s.finishMs >= prev) return; out.push({nom: nom, fr: fr, note: note, r: r}); };
+  push('🤖 تعزيز الفرق على المهام الحرجة (×1.5 كحد أقصى)', 'Renfort des équipes sur les tâches critiques (x1,5 max)', 'كيزيد الفرق (renfort) بالتدريج على المهام الحرجة فقط، بلا تغيير ديال أيام العمل.', _gtAutoLevel(defs, ctx, 1.5, ctx.week));
+  if(ctx.week < 7) push('🤖 تعزيز (×1.5) + الخدمة 7 أيام فالأسبوع', 'Renfort (x1,5) + travail 7j/7', 'نفس التعزيز مع الخدمة حتى الأحد (كلفة إضافية فاليد العاملة).', _gtAutoLevel(defs, ctx, 1.5, 7));
+  push('🤖 تعزيز قوي (×2) ' + (ctx.week < 7 ? '+ 7/7' : ''), 'Renfort fort (x2)' + (ctx.week < 7 ? ' + travail 7j/7' : ''), 'تعزيز قوي على المهام الحرجة: الإنتاجية كتنقص مع الزحام، خاصو تنسيق وكلفة أكبر.', _gtAutoLevel(defs, ctx, 2, 7));
+  return out;
+}
+
+function computeGantt(data){
+  data = (data && typeof data === 'object') ? data : {};
+  const W = [], warn = (ar, fr)=>{ W.push({ar: ar, fr: fr || ar}); };
+  const mode = /ratt|retard|تدارك/i.test(String(data.mode || '')) ? 'rattrapage' : 'plan';
+  const todayMs = _gtDate(data.aujourdhui) || _gtDate(new Date().toLocaleDateString('en-CA'));
+  let startMs = _gtDate(data.debut);
+  if(startMs == null){ startMs = todayMs; warn('تاريخ البداية ما كانش: استعملت اليوم.', 'Date de début absente : la date du jour est utilisée.'); }
+  const wk = Math.round(_mNum(data.semaine) || 6), week = (wk === 5 || wk === 7) ? wk : 6;
+  const hol = new Set((Array.isArray(data.feries) ? data.feries : []).map(_gtDate).filter(x=> x != null));
+  const base0 = mode === 'rattrapage' ? Math.min(startMs, todayMs) : startMs, calCache = {};
+  const cal = w=> calCache[w] || (calCache[w] = _gtCalendar(base0, w, hol, 2200));
+  // الأجل التعاقدي
+  let deadlineMs = _gtDate(data.echeance); const dj = _gtNum(data.delai_jours);
+  if(deadlineMs == null && dj > 0){ deadlineMs = /ouvr/i.test(String(data.delai_type || '')) ? cal(week).at(cal(week).idx(startMs) + Math.round(dj) - 1) : startMs + (Math.round(dj) - 1) * GT_DAY; }
+  const ctx = {mode: mode, startMs: startMs, todayMs: todayMs, deadlineMs: deadlineMs, week: week, cal: cal};
+  // المهام
+  const defs = [], seen = {};
+  (Array.isArray(data.taches) ? data.taches : []).slice(0, 220).forEach((r, i)=>{
+    if(!r || typeof r !== 'object') return;
+    let id = String(r.id != null && String(r.id).trim() !== '' ? r.id : 'T' + (i + 1)).trim().replace(/[^A-Za-z0-9_.]/g, '') || 'T' + (i + 1);
+    if(seen[id]){ warn('رقم المهمة ' + id + ' مكرر.', 'Identifiant de tâche ' + id + ' en double.'); id = id + 'b' + i; }
+    seen[id] = 1;
+    let d0 = _gtNum(r.duree != null ? r.duree : r.poids);
+    if(d0 === null || d0 <= 0){ warn('المهمة «' + (r.nom || id) + '» بلا مدة صالحة (استعملت 5 أيام).', 'Tâche « ' + (r.nom || id) + ' » sans durée valide (5 j utilisés).'); d0 = 5; }
+    d0 = Math.max(1, Math.round(d0));
+    const avN = _gtNum(r.av), av = avN === null ? 0 : Math.min(100, Math.max(0, avN));
+    const rat = mode === 'rattrapage';
+    const done = rat && av >= 100, started = rat && av > 0 && av < 100;
+    const rm = _gtNum(r.renfort_max);
+    defs.push({id: id, nom: String(r.nom || id).trim(), lot: String(r.lot == null ? '' : r.lot).trim(), res: String(r.res || '').trim(), d0: d0, av: av, done: done, started: started, dRem: done ? 0 : Math.max(1, rat ? Math.ceil(d0 * (100 - av) / 100) : d0), deps: _gtParseDeps(r.apres), fixe: !!r.fixe, renfort_max: rm !== null && rm >= 1 ? rm : null});
+  });
+  const ids = new Set(defs.map(d=> d.id));
+  defs.forEach(d=>{ d.deps = d.deps.filter(x=>{ if(!ids.has(x.id)){ warn('المهمة «' + d.nom + '»: التبعية ' + x.id + ' ما كايناش.', 'Tâche « ' + d.nom + ' » : prédécesseur ' + x.id + ' introuvable.'); return false; } return true; }); });
+  // أساس الجدولة (+ معايرة على الأجل)
+  let calage = null, baseS;
+  const wantFit = (data.caler === true || data.caler === 1 || /^(true|oui|1)$/i.test(String(data.caler))) && deadlineMs != null && mode === 'plan';
+  if(wantFit){
+    const fit = _gtFit(defs, ctx);
+    if(fit.ok){ baseS = fit.res.s; calage = {ok: true, k: fit.k}; defs.forEach(d=>{ if(fit.res.dur[d.id] != null) d.dFit = fit.res.dur[d.id]; });
+      if(fit.k < 0.62){ calage.tight = true; warn('الأجل التعاقدي أقصر بزاف من المدد المعتادة (المدد تضغطات إلى ' + Math.round(fit.k * 100) + '% من العادي): خاص فرق إضافية وتداخل ديال الأشغال.', 'Le délai contractuel est très inférieur aux durées usuelles (durées réduites à ' + Math.round(fit.k * 100) + ' % du normal) : renforts et chevauchements nécessaires.'); }
+      else if(fit.k > 1.7){ calage.loose = true; warn('الأجل التعاقدي أطول بزاف من المدد المعتادة (المدد تمدات ' + Math.round(fit.k * 100) + '%).', 'Le délai contractuel est très supérieur aux durées usuelles (durées étirées à ' + Math.round(fit.k * 100) + ' %).'); } }
+    else { baseS = _gtBuild(defs, ctx); calage = {ok: false, k: fit.k}; warn('حتى بأقصر المدد (يوم لكل مهمة) المشروع ما كيدخلش فالأجل: خاص تداخل أو فرق إضافية.', 'Même avec les durées minimales le projet ne tient pas dans le délai : chevauchement ou renforts nécessaires.'); }
+  } else baseS = _gtBuild(defs, ctx);
+  if(baseS.cyc.length) warn('تبعيات دائرية فهاد المهام (ما تجدولاتش): ' + baseS.cyc.map(t=> t.nom).join('، '), 'Dépendances circulaires (tâches non planifiées) : ' + baseS.cyc.map(t=> t.nom).join(', '));
+  // السيناريوهات (الأساس + اللي اقترحو النموذج + التلقائي)
+  const scen = [];
+  const mkSc = (nom, note, s, extra)=>{ const o = Object.assign({nom: nom, note: note || '', s: s, finishMs: s.finishMs, delay: s.delay, gain: (baseS.finishMs != null && s.finishMs != null) ? Math.round((baseS.finishMs - s.finishMs) / GT_DAY) : null, week: s.week}, extra || {}); return o; };
+  (Array.isArray(data.scenarios) ? data.scenarios : []).slice(0, 5).forEach((sc, i)=>{
+    if(!sc || typeof sc !== 'object') return;
+    const factors = {}, deps = {}, acts = [];
+    (Array.isArray(sc.actions) ? sc.actions : []).forEach(a=>{ if(!a) return; const id = String(a.t || a.id || '').trim(), fv = _gtNum(a.facteur != null ? a.facteur : a.f); if(ids.has(id) && fv !== null && fv > 1){ if(fv > 2.5) warn('السيناريو «' + (sc.nom || i + 1) + '»: عامل ' + fv + ' عالي بزاف (الإنتاجية كتنقص مع زيادة الفرق).', 'Scénario « ' + (sc.nom || i + 1) + ' » : facteur ' + fv + ' élevé (rendement décroissant).'); factors[id] = fv; acts.push({t: id, f: Math.min(3, fv)}); } });
+    (Array.isArray(sc.chevauchement) ? sc.chevauchement : []).forEach(o=>{ if(!o) return; const id = String(o.t || o.id || '').trim(); if(ids.has(id)){ deps[id] = _gtParseDeps(o.apres).filter(x=> ids.has(x.id) && x.id !== id); acts.push({t: id, ov: true}); } });
+    const wk2 = Math.round(_mNum(sc.semaine) || week), w2 = (wk2 === 5 || wk2 === 6 || wk2 === 7) ? wk2 : week;
+    const s = _gtBuild(defs, ctx, {factors: factors, deps: deps, week: w2});
+    scen.push(mkSc(String(sc.nom || ('سيناريو ' + (i + 1))), String(sc.note || ''), s, {actions: acts, rec: !!(sc.recommande || sc.rec), cost: String(sc.cout || '')}));
+  });
+  if(deadlineMs != null && baseS.finishMs != null && baseS.finishMs > deadlineMs){ try{ _gtAutoSet(defs, ctx).reverse().forEach(a=>{ scen.unshift(mkSc(a.nom, a.note, a.r.s, {actions: a.r.actions, auto: true, fr: a.fr})); }); }catch(e){ console.error('auto-gantt:', e); } }
+  if(scen.length && !scen.some(x=> x.rec)){ const feas = scen.filter(x=> x.delay != null && x.delay <= 0); const pick = feas.length ? feas[0] : scen.slice().sort((a, b)=> (a.finishMs || 9e15) - (b.finishMs || 9e15))[0]; if(pick) pick.rec = true; }
+  // الغرامة التقريبية
+  const pen = _gtNum(data.penalite_jour), capAmt = _gtNum(data.plafond_penalite);
+  const penOf = dl=>{ if(!(pen > 0) || dl == null || dl <= 0) return null; let v = dl * pen, capped = false; if(capAmt > 0 && v > capAmt){ v = capAmt; capped = true; } return {amount: Math.round(v), capped: capped, days: dl}; };
+  baseS.penalty = penOf(baseS.delay); scen.forEach(x=>{ x.penalty = penOf(x.delay); });
+  if(baseS.delay != null && baseS.delay > 0) warn('بهاد الجدول الإنجاز غادي يتأخر ' + baseS.delay + ' يوم عن الأجل.', 'Avec ce planning, la fin dépasse le délai de ' + baseS.delay + ' jour(s).');
+  // المعالم
+  const cl = cal(week), tById = {}; baseS.tasks.forEach(t=>{ tById[t.id] = t; });
+  const miles = [];
+  (Array.isArray(data.jalons) ? data.jalons : []).slice(0, 20).forEach(j=>{ if(!j) return; const dep = _gtDep(j.apres), t = dep && tById[dep.id]; if(t && t.endMs != null) miles.push({nom: String(j.nom || 'Jalon'), ms: t.endMs}); });
+  const hasFinish = baseS.finishMs != null;
+  return {
+    meta: {projet: String(data.projet || '').trim(), mode: mode, debut: startMs, aujourdhui: todayMs, deadline: deadlineMs, delaiJours: dj > 0 ? Math.round(dj) : null, semaine: week, caler: wantFit, client: String(data.client || '').trim(), ref: String(data.ref || '').trim()},
+    base: baseS, scen: scen, defs: defs, miles: miles, calage: calage, warn: W,
+    hyp: (Array.isArray(data.hyp) ? data.hyp : []).map(h=> String(h)).filter(Boolean),
+    stats: {tasks: defs.length, done: defs.filter(d=> d.done).length, critical: baseS.cp.length},
+    durCal: hasFinish ? Math.round((baseS.finishMs - (baseS.startMs != null ? baseS.startMs : startMs)) / GT_DAY) + 1 : null
+  };
+}
+// واش سيناريو معيّن كيتحسب (-1 = الأساس)
+function gtView(R, i){ return (i >= 0 && R.scen[i]) ? R.scen[i].s : R.base; }
+function gtRecIndex(R){ const i = R.scen.findIndex(x=> x.rec); return i; }
+function gtRecapText(R){
+  const m = R.meta, L = [];
+  L.push((m.mode === 'rattrapage' ? 'جدول تدارك التأخر' : 'جدول زمني') + ' — ' + (m.projet || '') + ' | بداية ' + _gtFr(m.debut) + (m.deadline != null ? ' | الأجل ' + _gtFr(m.deadline) : '') + ' | الإنجاز المتوقع ' + _gtFr(R.base.finishMs) + (R.base.delay != null ? ' (تأخر ' + Math.max(0, R.base.delay) + ' يوم)' : ''));
+  R.base.tasks.forEach(t=> L.push(t.id + ' ' + t.nom + ': ' + (t.done ? 'منجز' : _gtFr(t.startMs) + ' → ' + _gtFr(t.endMs) + ' (' + t.d + ' يوم عمل)' + (t.crit ? ' [حرجة]' : '')) + (t.av ? ' · ' + Math.round(t.av) + '%' : '')));
+  R.scen.forEach(x=> L.push('سيناريو «' + x.nom + '»: ' + _gtFr(x.finishMs) + (x.delay != null ? ' (فرق عن الأجل ' + x.delay + ' يوم)' : '') + (x.gain != null ? ' · ربح ' + x.gain + ' يوم' : '') + (x.rec ? ' ⭐' : '')));
+  return L.slice(0, 160).join('\n');
+}
+
+/* ---------- Gantt: قراءة الكتلة + إصلاح المقطوع + التعديل المحلي ---------- */
+const GT_MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+function _gtCloseUnclosed(raw){
+  raw = String(raw == null ? '' : raw);
+  const i = raw.lastIndexOf('```gantt');
+  if(i < 0 || raw.indexOf('```', i + 8) >= 0) return raw;
+  let body = raw.slice(i), note = '';
+  const j = body.search(/\n\n⚠️ _الجواب تقطع/);
+  if(j >= 0){ note = body.slice(j); body = body.slice(0, j); }
+  return raw.slice(0, i) + body + '\n```' + note;
+}
+function _gtParseBlock(txt){
+  const t = String(txt || '').trim();
+  let d = _mParse(t), trunc = false;
+  if(!d || typeof d !== 'object'){ d = _bqRepair(t); trunc = !!d; }
+  return (d && typeof d === 'object' && Array.isArray(d.taches)) ? {d: d, trunc: trunc} : null;
+}
+function _gtHasBlock(m){ return !!(m && m.role !== 'user' && typeof m.text === 'string' && m.text.indexOf('```gantt') >= 0); }
+function gtApplyEdits(jsonText, ed){
+  let changed = false;
+  for(let i = messages.length - 1; i >= 0 && !changed; i--){
+    const m = messages[i]; if(!_gtHasBlock(m) || m.text.indexOf(jsonText) < 0) continue;
+    m.text = m.text.replace(/```gantt\s*([\s\S]*?)```/g, (all, body)=>{
+      if(changed || String(body).trim() !== jsonText) return all;
+      const d = _mParse(String(body).trim()); if(!d) return all;
+      Object.keys(ed).forEach(k=>{ if(ed[k] === null || ed[k] === '' || ed[k] === undefined) delete d[k]; else d[k] = ed[k]; });
+      changed = true; return '```gantt\n' + JSON.stringify(d) + '\n```';
+    });
+  }
+  if(changed){ try{ saveHistory(); }catch(e){} try{ renderMessages(); }catch(e){} }
+  return changed;
+}
+
+/* ---------- الرسم: Gantt كـ HTML/SVG (اتجاه LTR دائماً مثل PDF وExcel) ---------- */
+function _gtRange(R, v){
+  const m = R.meta, ds = [], de = [];
+  v.tasks.forEach(t=>{ if(t.startMs != null){ ds.push(t.startMs); de.push(t.endMs); } });
+  if(m.mode === 'rattrapage'){ ds.push(m.aujourdhui); } else ds.push(m.debut);
+  if(m.deadline != null) de.push(m.deadline);
+  if(v.finishMs != null) de.push(v.finishMs);
+  R.miles.forEach(x=>{ de.push(x.ms); });
+  let a = Math.min.apply(null, ds), b = Math.max.apply(null, de.length ? de : [a + 30 * GT_DAY]);
+  a -= (m.mode === 'rattrapage' ? 4 : 1) * GT_DAY; b += 4 * GT_DAY;
+  return {a: a, b: b, days: Math.max(10, Math.round((b - a) / GT_DAY))};
+}
+function _gtMonthSpans(a, b){
+  const out = []; let d = new Date(a); d = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+  while(d < b){ const dd = new Date(d), nx = Date.UTC(dd.getUTCFullYear(), dd.getUTCMonth() + 1, 1); out.push({from: Math.max(d, a), to: Math.min(nx, b), label: GT_MONTHS[dd.getUTCMonth()] + ' ' + String(dd.getUTCFullYear()).slice(2)}); d = nx; }
+  return out;
+}
+function _gtRows(R, v){
+  const rows = v.tasks.map(t=> ({t: t, nm: t.id + '. ' + t.nom, sub: t.done ? 'منجز ✓' : (t.cyc ? '⚠️ تبعية دائرية' : _gtFr(t.startMs).slice(0, 5) + ' → ' + _gtFr(t.endMs).slice(0, 5) + ' · ' + t.d + 'j' + (t.factor > 1 ? ' ×' + t.factor : ''))}));
+  R.miles.forEach(x=> rows.push({ms: x.ms, nm: '◆ ' + x.nom, sub: _gtFr(x.ms)}));
+  if(v.finishMs != null) rows.push({ms: v.finishMs, nm: '🏁 Fin prévue', sub: _gtFr(v.finishMs), fin: true});
+  if(R.meta.deadline != null) rows.push({ms: R.meta.deadline, nm: '🎯 Délai contractuel', sub: _gtFr(R.meta.deadline), dl: true});
+  return rows;
+}
+function gtChartHtml(R, v){
+  const RH = 32, HH = 44, NW = 122, rg = _gtRange(R, v), rows = _gtRows(R, v);
+  const dw = rg.days <= 100 ? 9 : (rg.days <= 200 ? 6 : (rg.days <= 400 ? 3.8 : 2.4)), W = Math.round(rg.days * dw) + 8, H = HH + rows.length * RH;
+  const X = ms=> Math.round((ms - rg.a) / GT_DAY * dw * 10) / 10;
+  let s = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" style="display:block; color:inherit; font-family:inherit">';
+  _gtMonthSpans(rg.a, rg.b).forEach((mo, i)=>{ const x = X(mo.from), w = X(mo.to) - x; s += '<rect x="' + x + '" y="0" width="' + w + '" height="22" fill="' + (i % 2 ? 'rgba(31,78,121,.20)' : 'rgba(31,78,121,.32)') + '"/>' + (w > 34 ? '<text x="' + (x + w / 2) + '" y="15" text-anchor="middle" font-size="11" font-weight="700" fill="currentColor">' + mo.label + '</text>' : ''); });
+  for(let ms = rg.a; ms <= rg.b; ms += GT_DAY){
+    const dow = new Date(ms).getUTCDay();
+    if(dow === 1){ const x = X(ms); s += '<line x1="' + x + '" y1="22" x2="' + x + '" y2="' + H + '" stroke="rgba(127,127,127,.28)" stroke-width="1"/>' + (dw >= 6 ? '<text x="' + (x + 2) + '" y="38" font-size="9.5" fill="currentColor" opacity=".7">' + new Date(ms).getUTCDate() + '</text>' : ''); }
+  }
+  rows.forEach((r, i)=>{
+    const y = HH + i * RH;
+    s += '<rect x="0" y="' + y + '" width="' + W + '" height="' + RH + '" fill="' + (i % 2 ? 'rgba(127,127,127,.07)' : 'transparent') + '"/>';
+    if(r.t && r.t.startMs != null){
+      const t = r.t, x = X(t.startMs), w = Math.max(3, X(t.endMs + GT_DAY) - x), col = t.crit ? '#d64545' : '#2f6db5';
+      s += '<rect x="' + x + '" y="' + (y + 8) + '" width="' + w + '" height="16" rx="4" fill="' + col + '"/>';
+      if(t.started && t.av > 0) s += '<rect x="' + x + '" y="' + (y + 8) + '" width="' + Math.min(w, 5) + '" height="16" rx="2" fill="#16a34a"/>';
+      if(w > 26) s += '<text x="' + (x + w / 2) + '" y="' + (y + 20) + '" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">' + t.d + 'j</text>';
+    } else if(r.ms != null){
+      const x = X(r.ms + GT_DAY / 2), c = r.dl ? '#dc2626' : (r.fin ? '#0f766e' : '#b45309');
+      s += '<path d="M' + x + ' ' + (y + 7) + ' l8 9 l-8 9 l-8 -9 z" fill="' + c + '"/>';
+    }
+  });
+  const m = R.meta;
+  if(m.deadline != null){ const x = X(m.deadline + GT_DAY); s += '<line x1="' + x + '" y1="22" x2="' + x + '" y2="' + H + '" stroke="#dc2626" stroke-width="2"/><text x="' + (x - 3) + '" y="' + (HH - 4) + '" text-anchor="end" font-size="10" font-weight="700" fill="#dc2626">الأجل</text>'; }
+  if(m.mode === 'rattrapage' || (m.aujourdhui >= rg.a && m.aujourdhui <= rg.b && m.aujourdhui >= m.debut)){ const x = X(m.aujourdhui); s += '<line x1="' + x + '" y1="22" x2="' + x + '" y2="' + H + '" stroke="#16a34a" stroke-width="2" stroke-dasharray="5 3"/><text x="' + (x + 3) + '" y="' + (HH - 4) + '" font-size="10" font-weight="700" fill="#16a34a">اليوم</text>'; }
+  s += '</svg>';
+  const left = rows.map((r, i)=> '<div dir="auto" style="height:' + RH + 'px; box-sizing:border-box; padding:3px 6px 0; border-bottom:1px solid rgba(127,127,127,.18); overflow:hidden;' + (i % 2 ? 'background:rgba(127,127,127,.07);' : '') + '"><div style="font-size:11.5px; font-weight:700; line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;' + (r.t && r.t.crit ? 'color:#c0392b;' : '') + '">' + escapeHtml(r.nm) + '</div><div dir="ltr" style="font-size:10.5px; opacity:.7; line-height:1.3; text-align:left;">' + escapeHtml(r.sub) + '</div></div>').join('');
+  return '<div dir="ltr" style="display:flex; border:1px solid rgba(127,127,127,.35); border-radius:10px; overflow:hidden; background:var(--paper, #fff);"><div style="flex:0 0 ' + NW + 'px; width:' + NW + 'px; min-width:0; overflow:hidden; border-right:1px solid rgba(127,127,127,.35);"><div style="height:' + HH + 'px; box-sizing:border-box; padding:24px 6px 0; font-size:10.5px; opacity:.65;">المهام</div>' + left + '</div><div style="flex:1; overflow-x:auto; -webkit-overflow-scrolling:touch;">' + s + '</div></div>';
+}
+
+/* ---------- البطاقة فالدردشة ---------- */
+function _gtPills(R, v, sc){
+  const m = R.meta, P = (txt, bg)=> '<span style="display:inline-block; margin:2px 3px 2px 0; padding:3px 9px; border-radius:99px; font-size:12px; background:' + (bg || 'rgba(127,127,127,.16)') + ';" dir="auto">' + txt + '</span>';
+  const b = x=> '<bdi dir="ltr">' + x + '</bdi>';
+  let h = P('📅 البداية ' + b(_gtFr(m.mode === 'rattrapage' ? m.aujourdhui : (v.startMs || m.debut))));
+  h += P('🏁 النهاية ' + b(_gtFr(v.finishMs)));
+  if(m.deadline != null) h += P('🎯 الأجل ' + b(_gtFr(m.deadline)));
+  if(v.delay != null) h += v.delay > 0 ? P('⚠️ تأخر ' + b(v.delay) + ' يوم', 'rgba(220,38,38,.22)') : P('✅ داخل الأجل' + (v.delay < 0 ? ' (' + b(-v.delay) + ' يوم احتياط)' : ''), 'rgba(22,163,74,.22)');
+  const pen = (sc ? sc.penalty : R.base.penalty);
+  if(pen) h += P('💸 غرامة تقريبية ' + b(fmtNum(pen.amount)) + ' DH' + (pen.capped ? ' (سقف)' : ''), 'rgba(220,38,38,.16)');
+  if(sc && sc.gain != null && sc.gain > 0) h += P('⏩ ربح ' + b(sc.gain) + ' يوم', 'rgba(37,99,235,.20)');
+  return h;
+}
+function appendGanttCard(container, jsonText){
+  const wrap = document.createElement('div'); wrap.className = 'appt-action-card metre-card';
+  const p = _gtParseBlock(jsonText); let R = null;
+  if(p){ try{ R = computeGantt(p.d); R.trunc = p.trunc; }catch(e){ console.error('gantt:', e); } }
+  if(!R || !R.base.tasks.length){ wrap.innerHTML = '<span class="appt-action-icon">⚠️</span> ما قدرتش نقرا الجدول الزمني (JSON غير صالح). كتب «عاود الجدول الزمني» باش يتولد من جديد.'; container.appendChild(wrap); return; }
+  const mk = (tag, css, txt)=>{ const e = document.createElement(tag); if(css) e.style.cssText = css; if(txt != null) e.textContent = txt; return e; };
+  const title = (R.meta.mode === 'rattrapage' ? 'جدول تدارك التأخر' : 'الجدول الزمني (Gantt)') + (R.meta.projet ? ' — ' + R.meta.projet : '');
+  const head = document.createElement('div'); head.innerHTML = '<span class="appt-action-icon">📆</span> <strong>' + escapeHtml(title) + '</strong>'; wrap.appendChild(head);
+  if(R.trunc) wrap.appendChild(mk('div', 'font-size:12.5px; margin:6px 0; padding:6px 8px; border-radius:8px; background:rgba(245,158,11,.18);', '⚠️ الجواب تقطع قبل ما يكمل: اللي كاين تحت هو اللي تجدول. كتب «عاود الجدول الزمني» باش يتولد كامل.'));
+  let sel = R.scen.length ? Math.max(0, gtRecIndex(R)) : -1;
+  const pills = mk('div', 'margin:6px 0 4px; line-height:1.9;'), tabs = mk('div', 'display:flex; gap:6px; flex-wrap:wrap; margin:6px 0;'), chartHost = mk('div', 'margin:8px 0;'), info = mk('div', 'font-size:12.5px; line-height:1.75; margin:6px 0;');
+  info.setAttribute('dir', 'auto');
+  const draw = ()=>{
+    const v = gtView(R, sel), sc = sel >= 0 ? R.scen[sel] : null;
+    pills.innerHTML = _gtPills(R, v, sc);
+    chartHost.innerHTML = gtChartHtml(R, v);
+    const cpNames = v.tasks.filter(t=> t.crit && !t.done && !t.cyc).map(t=> t.nom);
+    let h = '';
+    if(sc && sc.note) h += '📝 ' + escapeHtml(sc.note) + '<br>';
+    if(sc && sc.actions && sc.actions.length){ const nm = id=> { const d = R.defs.find(x=> x.id === id); return d ? d.nom : id; }; h += '🔧 <b>الإجراءات:</b> ' + sc.actions.map(a=> a.ov ? escapeHtml(nm(a.t)) + ' (تداخل)' : escapeHtml(nm(a.t)) + ' ×' + a.f).join(' ، ') + (sc.week === 7 ? ' ، الخدمة 7/7' : '') + '<br>'; }
+    else if(sc && sc.week === 7) h += '🔧 <b>الإجراءات:</b> الخدمة 7 أيام فالأسبوع<br>';
+    if(sc && sc.cost) h += '💰 ' + escapeHtml(sc.cost) + '<br>';
+    if(cpNames.length) h += '🔴 <b>المسار الحرج:</b> ' + escapeHtml(cpNames.join(' ← '));
+    info.innerHTML = h;
+    Array.prototype.forEach.call(tabs.children, (b, i)=>{ const on = (i - 1) === sel; b.style.background = on ? 'var(--blue-mid, #2f6db5)' : 'transparent'; b.style.color = on ? '#fff' : 'inherit'; });
+  };
+  if(R.scen.length){
+    [['الوضع الحالي (بلا تدخل)', -1]].concat(R.scen.map((x, i)=> [(x.rec ? '⭐ ' : '') + x.nom, i])).forEach(([lbl, i])=>{ const b = mk('button', 'padding:6px 11px; font-size:12px; border:1px solid rgba(127,127,127,.5); border-radius:99px; cursor:pointer; text-align:start;', lbl); b.type = 'button'; b.addEventListener('click', ()=>{ sel = i; draw(); }); tabs.appendChild(b); });
+    wrap.appendChild(mk('div', 'font-size:12px; opacity:.8; margin-top:6px;', 'السيناريوهات (كيتحسبو بالتطبيق، اختار واحد):'));
+    wrap.appendChild(tabs);
+  }
+  wrap.appendChild(pills); wrap.appendChild(chartHost); wrap.appendChild(info);
+  const notes = R.warn.map(w=> '⚠️ ' + w.ar).concat(R.hyp.map(h=> 'فرضية: ' + h));
+  if(notes.length){ const nd = mk('details', 'margin:8px 0; font-size:12.5px; line-height:1.7;'); nd.appendChild(mk('summary', 'cursor:pointer; font-weight:700;', '🔎 المراجعة والفرضيات (' + notes.length + ')')); const nb = mk('div', 'margin-top:4px;'); nb.setAttribute('dir', 'auto'); nb.innerHTML = notes.map(n=> escapeHtml(n)).join('<br>'); nd.appendChild(nb); wrap.appendChild(nd); }
+  wrap.appendChild(mk('div', 'font-size:11.5px; opacity:.75; margin-top:6px;', 'المدد تقديرية حسب المتعارف عليه فالبناء والتواريخ محسوبة بالتطبيق (أيام العمل ' + R.meta.semaine + '/7). الأحمر = مهام حرجة.'));
+  const btnRow = mk('div', 'display:flex; gap:6px; margin-top:10px; flex-wrap:wrap;');
+  [['👁 PDF', ()=> openGanttPreview(R, 'pdf', sel)], ['👁 Excel', ()=> openGanttPreview(R, 'excel', sel)], ['⚙️ التواريخ والإعدادات', ()=> gtOpenSettings(R, jsonText)]].forEach(([lbl, fn])=>{ const b = mk('button', 'padding:8px 14px; font-size:12.5px;', lbl); b.className = 'btn-ghost'; b.type = 'button'; b.addEventListener('click', fn); btnRow.appendChild(b); });
+  wrap.appendChild(btnRow); draw(); container.appendChild(wrap);
+}
+function gtOpenSettings(R, jsonText){
+  const old = document.getElementById('gtSettings'); if(old) old.remove();
+  const ov = document.createElement('div'); ov.id = 'gtSettings';
+  ov.style.cssText = 'position:fixed; inset:0; z-index:100001; background:rgba(0,0,0,.55); display:flex; align-items:flex-end; justify-content:center;';
+  const box = document.createElement('div');
+  box.style.cssText = 'background:var(--paper, #fff); color:var(--ink, #111); width:100%; max-width:560px; max-height:90vh; overflow:auto; border-radius:16px 16px 0 0; padding:14px 14px calc(14px + env(safe-area-inset-bottom)); box-sizing:border-box;';
+  const inp = 'width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid rgba(127,127,127,.5); border-radius:8px; background:transparent; color:inherit; font:inherit; font-size:14px;';
+  const m = R.meta;
+  box.innerHTML = '<div style="font-weight:800; font-size:15px; margin-bottom:6px;">⚙️ التواريخ والإعدادات</div><div style="font-size:12px; opacity:.8; margin-bottom:8px;">التغيير كيتحسب فالحين بلا ما نعيطو للذكاء الاصطناعي.</div>'
+    + '<div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">'
+    + '<label style="font-size:12px;">تاريخ البداية<input data-k="debut" type="date" style="' + inp + '"></label>'
+    + '<label style="font-size:12px;">الأجل (عدد الأيام)<input data-k="delai_jours" type="number" inputmode="numeric" style="' + inp + '"></label>'
+    + (m.mode === 'rattrapage' ? '<label style="font-size:12px;">تاريخ اليوم (المرجع)<input data-k="aujourdhui" type="date" style="' + inp + '"></label>' : '')
+    + '<label style="font-size:12px;">أيام العمل فالأسبوع<select data-k="semaine" style="' + inp + '"><option value="5">5 (الاثنين–الجمعة)</option><option value="6">6 (الاثنين–السبت)</option><option value="7">7 (كل يوم)</option></select></label>'
+    + '<label style="font-size:12px;">الغرامة اليومية (DH)<input data-k="penalite_jour" type="number" inputmode="decimal" style="' + inp + '"></label>'
+    + '<label style="font-size:12px;">سقف الغرامة (DH)<input data-k="plafond_penalite" type="number" inputmode="decimal" style="' + inp + '"></label></div>'
+    + (m.mode === 'plan' ? '<label style="display:flex; align-items:center; gap:8px; margin-top:10px; font-size:13px;"><input data-k="caler" type="checkbox"> قسّم الأجل التعاقدي على المهام (إجبار الإنجاز على الأجل)</label>' : '')
+    + '<label style="font-size:12px; display:block; margin-top:8px;">أيام العطل (تواريخ مفصولة بفاصلة، مثلاً 2026-12-25)<input data-k="feries" style="' + inp + '"></label>'
+    + '<div style="display:flex; gap:8px; margin-top:12px;"><button class="btn-primary" data-save style="flex:1;">حفظ</button><button class="btn-ghost" data-cancel style="flex:1;">إلغاء</button></div>';
+  ov.appendChild(box); document.body.appendChild(ov);
+  const d0 = (_gtParseBlock(jsonText) || {d: {}}).d;
+  const set = (k, v)=>{ const e = box.querySelector('[data-k="' + k + '"]'); if(!e) return; if(e.type === 'checkbox') e.checked = !!v; else e.value = v == null ? '' : v; };
+  set('debut', d0.debut); set('delai_jours', d0.delai_jours); set('aujourdhui', d0.aujourdhui || _gtIso(R.meta.aujourdhui)); set('semaine', R.meta.semaine); set('penalite_jour', d0.penalite_jour); set('plafond_penalite', d0.plafond_penalite); set('caler', d0.caler); set('feries', (d0.feries || []).join(', '));
+  box.querySelector('[data-cancel]').onclick = ()=> ov.remove();
+  ov.addEventListener('click', e=>{ if(e.target === ov) ov.remove(); });
+  box.querySelector('[data-save]').onclick = ()=>{
+    const g = k=>{ const e = box.querySelector('[data-k="' + k + '"]'); return e ? (e.type === 'checkbox' ? e.checked : String(e.value || '').trim()) : undefined; };
+    const num = k=>{ const v = _mNum(g(k)); return v === null ? null : v; };
+    const ed = {debut: g('debut') || null, delai_jours: num('delai_jours'), semaine: Math.round(num('semaine') || 6), penalite_jour: num('penalite_jour'), plafond_penalite: num('plafond_penalite'), feries: (g('feries') || '').split(/[,،\s]+/).filter(x=> /^\d{4}-\d{2}-\d{2}$/.test(x))};
+    if(m.mode === 'rattrapage') ed.aujourdhui = g('aujourdhui') || null; else ed.caler = g('caler') ? true : null;
+    if(!ed.feries.length) ed.feries = null;
+    ov.remove(); gtApplyEdits(jsonText, ed);
+  };
+}
+
+/* ---------- المعاينة + PDF + Excel ديال الجدول الزمني ---------- */
+function _gtFileBase(R, sel){
+  const nm = (R.meta.projet || 'Projet').replace(/[\\\/:*?"<>|]/g, '-').trim().slice(0, 50);
+  return (R.meta.mode === 'rattrapage' ? 'Planning rattrapage' : 'Planning') + ' - ' + nm + ' - ' + _gtIso(R.meta.aujourdhui);
+}
+function openGanttPreview(R, first, sel){
+  const base = _gtFileBase(R, sel);
+  const all = {
+    pdf: {key: 'pdf', label: 'PDF', filename: base + '.pdf', render: async ()=>{ const w = document.createElement('div'); await renderPdfPreview(w, buildGanttPdfDoc(R, sel)); return w; }, blob: async ()=> buildGanttPdfDoc(R, sel).output('blob')},
+    excel: {key: 'excel', label: 'Excel', filename: base + '.xlsx', render: async ()=> ganttPreviewNode(R, sel), blob: ()=> buildGanttXlsxBlob(R, sel)}
+  };
+  openFilePreview({title: R.meta.projet || 'Planning', first: first, variants: [all.pdf, all.excel], onEdit: ()=> _prefillChat('عليوة، عدّل الجدول الزمني: ')});
+}
+function _gtScName(sc){ return !sc ? 'Situation actuelle (sans action)' : (sc.fr || (containsArabic(sc.nom) ? 'Scénario' : sc.nom)); }
+function _gtActsFr(R, sc){
+  if(!sc) return '';
+  const nm = id=>{ const d = R.defs.find(x=> x.id === id); return d ? d.nom : id; };
+  const a = (sc.actions || []).map(x=> x.ov ? nm(x.t) + ' (chevauchement)' : nm(x.t) + ' x' + String(x.f).replace('.', ',')).join(' ; ');
+  return a + (sc.week === 7 ? (a ? ' ; ' : '') + 'travail 7j/7' : '');
+}
+function _gtWeeks(R, v){
+  const rg = _gtRange(R, v), unit = rg.days <= 110 ? 1 : 7, cols = [];
+  let ms = rg.a; if(unit === 7){ const dow = new Date(ms).getUTCDay(); ms -= ((dow + 6) % 7) * GT_DAY; }
+  for(; ms <= rg.b; ms += unit * GT_DAY) cols.push(ms);
+  return {rg: rg, unit: unit, cols: cols};
+}
+function ganttPreviewNode(R, sel){
+  const v = gtView(R, sel), sc = sel >= 0 ? R.scen[sel] : null, w = _gtWeeks(R, v), m = R.meta;
+  const root = document.createElement('div'); root.setAttribute('dir', 'ltr');
+  root.style.cssText = 'background:#fff; border:1px solid #cbd5e1; border-radius:6px; padding:10px; font-size:12px; color:#111; direction:ltr; text-align:left;';
+  const h = document.createElement('div'); h.style.cssText = 'font-weight:800; font-size:16px; color:#1F4E79;'; h.textContent = (m.mode === 'rattrapage' ? 'PLANNING DE RATTRAPAGE' : "PLANNING D'EXÉCUTION") + ' — ' + _gtScName(sc); root.appendChild(h);
+  const s = document.createElement('div'); s.style.cssText = 'color:#334155; margin:2px 0 8px;'; s.setAttribute('dir', 'auto');
+  s.textContent = [m.projet && 'Projet : ' + m.projet, 'Fin prévue : ' + _gtFr(v.finishMs), m.deadline != null && 'Délai contractuel : ' + _gtFr(m.deadline), v.delay != null && (v.delay > 0 ? 'Retard : ' + v.delay + ' j' : 'Dans les délais')].filter(Boolean).join('  —  '); root.appendChild(s);
+  const wrap = document.createElement('div'); wrap.style.cssText = 'overflow-x:auto;';
+  const tb = document.createElement('table'); tb.setAttribute('dir', 'ltr'); tb.style.cssText = 'border-collapse:collapse; font-size:11px;';
+  const th = (t, extra)=>{ const e = document.createElement('th'); e.textContent = t; e.style.cssText = 'border:1px solid #cbd5e1; background:#1F4E79; color:#fff; padding:3px 5px; ' + (extra || ''); return e; };
+  const r0 = document.createElement('tr'); ['N°', 'Tâche', 'Durée', 'Début', 'Fin'].forEach(t=> r0.appendChild(th(t)));
+  w.cols.forEach(ms=>{ const d = new Date(ms); r0.appendChild(th(w.unit === 1 ? String(d.getUTCDate()) : String(d.getUTCDate()).padStart(2, '0') + '/' + String(d.getUTCMonth() + 1).padStart(2, '0'), 'padding:2px 0; min-width:' + (w.unit === 1 ? 14 : 22) + 'px; font-size:9px; font-weight:400;')); });
+  tb.appendChild(r0);
+  const td = (t, extra, dir)=>{ const e = document.createElement('td'); e.textContent = t; e.style.cssText = 'border:1px solid #e2e8f0; padding:2px 5px; white-space:nowrap; ' + (extra || ''); if(dir) e.setAttribute('dir', dir); return e; };
+  _gtRows(R, v).forEach(r=>{
+    const tr = document.createElement('tr'), t = r.t;
+    tr.appendChild(td(t ? t.id : '', 'text-align:center;')); const nm = td(r.nm.replace(/^[A-Za-z0-9_.]+\.\s/, ''), (t && t.crit ? 'color:#c0392b; font-weight:700;' : '') + 'max-width:230px; overflow:hidden; text-overflow:ellipsis;', 'auto'); tr.appendChild(nm);
+    tr.appendChild(td(t ? (t.done ? '✓' : t.d + ' j') : '', 'text-align:right;', 'ltr')); tr.appendChild(td(t ? (t.startMs != null ? _gtFr(t.startMs) : '') : _gtFr(r.ms), 'text-align:right;', 'ltr')); tr.appendChild(td(t ? (t.endMs != null ? _gtFr(t.endMs) : '') : '', 'text-align:right;', 'ltr'));
+    w.cols.forEach(ms=>{ const e = document.createElement('td'); const wEnd = ms + w.unit * GT_DAY - 1; let bg = ''; if(t && t.startMs != null && t.startMs <= wEnd && t.endMs + GT_DAY - 1 >= ms) bg = t.crit ? '#d64545' : '#2f6db5'; else if(!t && r.ms != null && r.ms <= wEnd && r.ms >= ms) bg = r.dl ? '#dc2626' : '#0f766e'; e.style.cssText = 'border:1px solid #eef2f7; padding:0; height:16px;' + (bg ? 'background:' + bg + ';' : ''); tr.appendChild(e); });
+    tb.appendChild(tr);
+  });
+  wrap.appendChild(tb); root.appendChild(wrap);
+  const lg = document.createElement('div'); lg.style.cssText = 'margin-top:8px; color:#475569;'; lg.textContent = 'Rouge = tâche critique · Bleu = tâche normale · Les dates sont calculées par l\'application (jours ouvrés : ' + m.semaine + '/7).'; root.appendChild(lg);
+  if(R.scen.length){ const t3 = document.createElement('div'); t3.style.cssText = 'margin-top:10px; line-height:1.6;'; t3.setAttribute('dir', 'auto'); t3.innerHTML = '<b style="color:#1F4E79;">Scénarios</b><br>' + R.scen.map(x=> escapeHtml((x.rec ? '★ ' : '') + _gtScName(x) + ' — fin ' + _gtFr(x.finishMs) + (x.delay != null ? ' (' + (x.delay > 0 ? '+' + x.delay + ' j' : 'dans les délais') + ')' : '') + (x.gain != null ? ', gain ' + x.gain + ' j' : ''))).join('<br>'); root.appendChild(t3); }
+  return root;
+}
+
+function buildGanttPdfDoc(R, sel){
+  if(!window.jspdf) throw new Error('مكتبة PDF ماتحملاتش بعد، تأكد من الإنترنت.');
+  const c = loadCompanyInfo(), { jsPDF } = window.jspdf, T = _bqPdfTxt, m = R.meta;
+  const v = gtView(R, sel), sc = sel >= 0 ? R.scen[sel] : null;
+  const doc = new jsPDF({unit: 'mm', format: 'a4', orientation: 'l'});
+  const PW = 297, PH = 210, ML = 10, MR = 10, RIGHT = PW - MR, BLUE = [31, 78, 121];
+  const brand = (c.name && !containsArabic(c.name)) ? c.name : 'ALIOUA BTP';
+  // ===== الرأس =====
+  let hasLogo = false;
+  if(c.logoDataUrl){ try{ const p = doc.getImageProperties(c.logoDataUrl), w = 42, h = Math.min(16, w * p.height / p.width); doc.addImage(c.logoDataUrl, p.fileType || 'PNG', ML, 7, w, h); hasLogo = true; }catch(e){} }
+  if(!hasLogo){ doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.setTextColor(20, 40, 90); doc.text('ALIOUA BTP', ML, 15); }
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(17); doc.setTextColor(BLUE[0], BLUE[1], BLUE[2]); doc.text(m.mode === 'rattrapage' ? 'PLANNING DE RATTRAPAGE' : "PLANNING D'EXÉCUTION", PW / 2, 14, {align: 'center'});
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(100, 100, 100); doc.text('Diagramme de Gantt' + (sc ? ' - ' + T(_gtScName(sc)) : ''), PW / 2, 20, {align: 'center'});
+  doc.setFontSize(8); doc.setTextColor(90, 90, 90); [brand, c.email, c.phone].filter(Boolean).forEach((t, i)=> doc.text(T(t), RIGHT, 10 + i * 4, {align: 'right'}));
+  doc.setDrawColor(BLUE[0], BLUE[1], BLUE[2]); doc.setLineWidth(0.6); doc.line(ML, 26, RIGHT, 26);
+  const lab = {fontStyle: 'bold', fillColor: [232, 240, 250], textColor: [30, 60, 100]};
+  const gap = v.delay == null ? '-' : (v.delay > 0 ? 'Retard de ' + v.delay + ' j' : 'Dans les délais' + (v.delay < 0 ? ' (' + (-v.delay) + ' j de marge)' : ''));
+  arabicAwareAutoTable(doc, {
+    startY: 29, theme: 'grid', body: [
+      [{content: 'Projet', styles: lab}, m.projet || '-', {content: 'Début', styles: lab}, _gtFr(m.mode === 'rattrapage' ? m.debut : (v.startMs || m.debut))],
+      [{content: 'Client / Réf.', styles: lab}, [m.client, m.ref].filter(Boolean).join('  -  ') || '-', {content: m.mode === 'rattrapage' ? 'Situation au' : 'Fin prévue', styles: lab}, m.mode === 'rattrapage' ? _gtFr(m.aujourdhui) + '   (fin prévue : ' + _gtFr(v.finishMs) + ')' : _gtFr(v.finishMs)],
+      [{content: 'Délai contractuel', styles: lab}, m.deadline != null ? _gtFr(m.deadline) + (m.delaiJours ? '  (' + m.delaiJours + ' j)' : '') : '-', {content: 'Écart', styles: lab}, gap]
+    ],
+    styles: {fontSize: 8.5, cellPadding: 1.5, lineColor: [170, 170, 170], lineWidth: 0.15, textColor: [20, 20, 20]},
+    columnStyles: {0: {cellWidth: 32}, 1: {cellWidth: 106}, 2: {cellWidth: 32}, 3: {cellWidth: 107}}, margin: {top: 14, bottom: 16, left: ML, right: MR}
+  });
+  let y0 = doc.lastAutoTable.finalY + 4;
+  // ===== الرسم =====
+  const rows = _gtRows(R, v), rg = _gtRange(R, v), months = _gtMonthSpans(rg.a, rg.b);
+  const cw = [8, 62, 12, 17, 17], tblW = 116, gx0 = ML + tblW, gw = RIGHT - gx0, RH = 6.2, HH = 10;
+  const X = ms=> gx0 + (ms - rg.a) / (rg.b - rg.a) * gw;
+  const nameOf = r=> r.t ? r.nm.replace(/^[A-Za-z0-9_.]+\.\s/, '') : r.nm.replace(/^[◆🏁🎯]\s*/u, '');
+  const drawHead = y=>{
+    doc.setFillColor(BLUE[0], BLUE[1], BLUE[2]); doc.rect(ML, y, tblW, HH, 'F');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(7.5); doc.setTextColor(255, 255, 255);
+    let x = ML; ['N°', 'Tâche', 'Durée', 'Début', 'Fin'].forEach((t, i)=>{ doc.text(t, x + cw[i] / 2, y + 6.3, {align: 'center'}); x += cw[i]; });
+    months.forEach((mo, i)=>{ const x1 = X(mo.from), x2 = X(mo.to); doc.setFillColor(i % 2 ? 52 : 40, i % 2 ? 100 : 88, i % 2 ? 150 : 135); doc.rect(x1, y, x2 - x1, 5, 'F'); if(x2 - x1 > 9){ doc.setFontSize(6.8); doc.text(mo.label, (x1 + x2) / 2, y + 3.5, {align: 'center'}); } });
+    doc.setFillColor(232, 240, 250); doc.rect(gx0, y + 5, gw, 5, 'F');
+    doc.setTextColor(60, 80, 110); doc.setFont('helvetica', 'normal'); doc.setFontSize(5.8);
+    const showNum = gw / (rg.days / 7) >= 4.2;
+    for(let ms = rg.a; ms <= rg.b; ms += GT_DAY){ if(new Date(ms).getUTCDay() === 1 && showNum) doc.text(String(new Date(ms).getUTCDate()), X(ms) + 0.4, y + 8.6); }
+  };
+  const drawRow = (r, y, k)=>{
+    if(k % 2) { doc.setFillColor(246, 248, 251); doc.rect(ML, y, tblW + gw, RH, 'F'); }
+    const t = r.t, nm = T(nameOf(r));
+    doc.setFont('helvetica', t && t.crit ? 'bold' : 'normal'); doc.setFontSize(7.2); doc.setTextColor(t && t.crit ? 170 : 30, t && t.crit ? 40 : 30, t && t.crit ? 40 : 30);
+    let x = ML; doc.text(t ? String(t.id) : '', x + cw[0] / 2, y + 4.2, {align: 'center'}); x += cw[0];
+    if(containsArabic(nm)){ pdfParagraph(doc, nm, x + cw[1] - 1, y + 0.8, cw[1] - 2, {fontPt: 7}); }
+    else { const ls = doc.splitTextToSize(nm, cw[1] - 2); doc.text(ls[0] + (ls.length > 1 ? '...' : ''), x + 1, y + 4.2); }
+    x += cw[1]; doc.setFont('helvetica', 'normal'); doc.setTextColor(50, 50, 50);
+    doc.text(t ? (t.done ? 'fait' : t.d + ' j') : '', x + cw[2] / 2, y + 4.2, {align: 'center'}); x += cw[2];
+    doc.text(t ? (t.startMs != null ? _gtFr(t.startMs).slice(0, 6) + _gtFr(t.startMs).slice(8) : '') : _gtFr(r.ms).slice(0, 6) + _gtFr(r.ms).slice(8), x + cw[3] / 2, y + 4.2, {align: 'center'}); x += cw[3];
+    doc.text(t && t.endMs != null ? _gtFr(t.endMs).slice(0, 6) + _gtFr(t.endMs).slice(8) : '', x + cw[4] / 2, y + 4.2, {align: 'center'});
+  };
+  const drawBar = (r, y)=>{
+    const t = r.t;
+    if(t && t.startMs != null){
+      const x1 = X(t.startMs), w = Math.max(0.8, X(t.endMs + GT_DAY) - x1);
+      doc.setFillColor(t.crit ? 214 : 47, t.crit ? 69 : 109, t.crit ? 69 : 181); doc.roundedRect(x1, y + 1.2, w, RH - 2.4, 0.8, 0.8, 'F');
+      if(w > 9){ doc.setFont('helvetica', 'bold'); doc.setFontSize(5.8); doc.setTextColor(255, 255, 255); doc.text(t.d + 'j', x1 + w / 2, y + 4.1, {align: 'center'}); }
+    } else if(r.ms != null){
+      const cx = X(r.ms + GT_DAY / 2), cy = y + RH / 2; doc.setFillColor(r.dl ? 220 : (r.fin ? 15 : 180), r.dl ? 38 : (r.fin ? 118 : 83), r.dl ? 38 : (r.fin ? 110 : 9));
+      doc.triangle(cx - 1.8, cy, cx, cy - 2, cx + 1.8, cy, 'F'); doc.triangle(cx - 1.8, cy, cx, cy + 2, cx + 1.8, cy, 'F');
+    }
+  };
+  const verticals = (ya, yb)=>{
+    doc.setLineWidth(0.1); doc.setDrawColor(215, 220, 228);
+    for(let ms = rg.a; ms <= rg.b; ms += GT_DAY){ if(new Date(ms).getUTCDay() === 1){ const x = X(ms); doc.line(x, ya, x, yb); } }
+    doc.setLineWidth(0.25); doc.setDrawColor(170, 178, 190); doc.rect(ML, ya, tblW + gw, yb - ya);
+    let x = ML; cw.forEach(w=>{ x += w; doc.line(x, ya, x, yb); }); doc.line(gx0, ya, gx0, yb);
+    if(m.deadline != null){ doc.setDrawColor(220, 38, 38); doc.setLineWidth(0.5); const xd = X(m.deadline + GT_DAY); doc.line(xd, ya, xd, yb); }
+    if(m.mode === 'rattrapage' || (m.aujourdhui >= rg.a && m.aujourdhui <= rg.b && m.aujourdhui >= m.debut)){ doc.setDrawColor(22, 163, 74); doc.setLineWidth(0.5); try{ doc.setLineDashPattern([1.2, 1], 0); }catch(e){} const xt = X(m.aujourdhui); doc.line(xt, ya, xt, yb); try{ doc.setLineDashPattern([], 0); }catch(e){} }
+  };
+  const firstCap = Math.max(4, Math.floor((PH - 18 - (y0 + HH)) / RH)), nextCap = Math.floor((PH - 18 - (16 + HH)) / RH);
+  let idx = 0, page = 0;
+  while(idx < rows.length){
+    const cap = page === 0 ? firstCap : nextCap, ys = page === 0 ? y0 : 16; if(page > 0) doc.addPage();
+    drawHead(ys);
+    const slice = rows.slice(idx, idx + cap), yr = ys + HH;
+    slice.forEach((r, k)=> drawRow(r, yr + k * RH, k));
+    verticals(ys + HH, yr + slice.length * RH);
+    slice.forEach((r, k)=> drawBar(r, yr + k * RH));
+    // خطوط الصفوف
+    doc.setDrawColor(228, 232, 238); doc.setLineWidth(0.1); slice.forEach((r, k)=> doc.line(ML, yr + (k + 1) * RH, RIGHT, yr + (k + 1) * RH));
+    idx += slice.length; page++;
+    if(idx >= rows.length){ y0 = yr + slice.length * RH + 4; }
+  }
+  // مفتاح الألوان
+  let y = y0; if(y + 8 > PH - 16){ doc.addPage(); y = 16; }
+  const key = (rgb, txt, x)=>{ doc.setFillColor(rgb[0], rgb[1], rgb[2]); doc.rect(x, y, 4, 2.6, 'F'); doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(60, 60, 60); doc.text(txt, x + 5.5, y + 2.3); };
+  key([214, 69, 69], 'Tâche critique', ML); key([47, 109, 181], 'Tâche normale', ML + 38); key([22, 163, 74], "Aujourd'hui", ML + 76); key([220, 38, 38], 'Délai contractuel', ML + 108);
+  y += 8;
+  const ensure = h=>{ if(y + h > PH - 16){ doc.addPage(); y = 16; } };
+  const heading = t=>{ ensure(16); doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.setTextColor(BLUE[0], BLUE[1], BLUE[2]); doc.text(t, ML, y + 4); y += 7; };
+  const bullet = txt=>{ txt = String(txt); if(containsArabic(txt)){ ensure(10); y = pdfParagraph(doc, '• ' + txt, RIGHT, y, 273 - 4, {fontPt: 9}) + 1; } else { doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(50, 50, 50); const ls = doc.splitTextToSize('- ' + T(txt), 273); ensure(ls.length * 4.2 + 2); ls.forEach((l, i)=> doc.text(l, ML, y + 3.5 + i * 4.2)); y += ls.length * 4.2 + 1; } };
+  // ===== مقارنة السيناريوهات =====
+  if(R.scen.length){
+    heading('Comparaison des scénarios');
+    const bodyS = [[{content: 'Situation actuelle (sans action)', styles: {fontStyle: 'bold'}}, _gtFr(R.base.finishMs), R.base.delay == null ? '-' : (R.base.delay > 0 ? '+' + R.base.delay + ' j' : 'OK'), '-', '-']].concat(R.scen.map(x=> [T((x.rec ? '[Recommandé] ' : '') + _gtScName(x)), _gtFr(x.finishMs), x.delay == null ? '-' : (x.delay > 0 ? '+' + x.delay + ' j' : 'Dans les délais'), x.gain != null ? x.gain + ' j' : '-', T(_gtActsFr(R, x) + (x.penalty ? ' | pénalité ~ ' + fmtNum(x.penalty.amount) + ' DH' : ''))]));
+    arabicAwareAutoTable(doc, {startY: y, head: [['Scénario', 'Fin prévue', 'Écart / délai', 'Gain', 'Actions']], body: bodyS, theme: 'grid', styles: {fontSize: 8, cellPadding: 1.6, lineColor: [170, 170, 170], lineWidth: 0.1, valign: 'top'}, headStyles: {fillColor: BLUE, textColor: 255, fontStyle: 'bold'}, columnStyles: {0: {cellWidth: 62}, 1: {cellWidth: 24, halign: 'center'}, 2: {cellWidth: 28, halign: 'center'}, 3: {cellWidth: 16, halign: 'center'}, 4: {cellWidth: 143}}, margin: {top: 15, bottom: 18, left: ML, right: MR}});
+    y = doc.lastAutoTable.finalY + 6;
+  }
+  const cp = v.tasks.filter(t=> t.crit && !t.done && !t.cyc).map(t=> t.nom);
+  if(cp.length){ heading('Chemin critique'); bullet(cp.join('  >  ')); y += 1; }
+  if(v.penalty || (sc && sc.penalty)){ const pn = sc ? sc.penalty : v.penalty; if(pn){ bullet('Pénalité de retard estimée : ' + fmtNum(pn.amount) + ' DH pour ' + pn.days + ' jour(s)' + (pn.capped ? ' (plafonnée)' : '') + '.'); } }
+  const notes = R.hyp.slice().concat(R.warn.map(w=> w.fr));
+  heading('Hypothèses et observations');
+  ['Durées basées sur les usages courants du bâtiment au Maroc, ajustables ; dates calculées sur ' + m.semaine + ' jours ouvrés par semaine.'].concat(notes).forEach(bullet);
+  // ===== التذييل =====
+  const n = doc.getNumberOfPages(), proj = (m.projet && !containsArabic(m.projet)) ? ' - ' + T(m.projet) : '';
+  for(let i = 1; i <= n; i++){
+    doc.setPage(i); doc.setDrawColor(200, 200, 200); doc.setLineWidth(0.2); doc.line(ML, PH - 12, RIGHT, PH - 12);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(120, 120, 120);
+    doc.text(brand + '  -  Planning' + proj + '  -  Page ' + i + ' / ' + n, PW / 2, PH - 7, {align: 'center'});
+  }
+  return doc;
+}
+
+async function buildGanttXlsxBlob(R, sel){
+  try{ await loadScriptOnce(EXCELJS_URL); }catch(e){
+    if(!window.XLSX) throw new Error('مكتبة Excel ماتحملاتش بعد، تأكد من الإنترنت.');
+    const v0 = gtView(R, sel), aoa = [['Planning'], ['N°', 'Tâche', 'Durée (j)', 'Début', 'Fin', '% avancement', 'Critique']].concat(v0.tasks.map(t=> [t.id, t.nom, t.d, _gtFr(t.startMs), _gtFr(t.endMs), Math.round(t.av), t.crit ? 'Oui' : '']));
+    const wb0 = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb0, XLSX.utils.aoa_to_sheet(aoa), 'Planning');
+    return new Blob([XLSX.write(wb0, {bookType: 'xlsx', type: 'array'})], {type: 'application/octet-stream'});
+  }
+  const c = loadCompanyInfo(), m = R.meta, v = gtView(R, sel), sc = sel >= 0 ? R.scen[sel] : null, W = _gtWeeks(R, v), brand = (c.name && !containsArabic(c.name)) ? c.name : 'ALIOUA BTP';
+  const wb = new ExcelJS.Workbook(); wb.creator = 'ALIOUA BTP'; wb.created = new Date();
+  let logoId = null; const lm = c.logoDataUrl && /^data:image\/(png|jpe?g);base64,(.+)$/i.exec(c.logoDataUrl);
+  if(lm) logoId = wb.addImage({base64: lm[2], extension: /png/i.test(lm[1]) ? 'png' : 'jpeg'});
+  const FIX = 9, NCOL = FIX + W.cols.length, HR = 6, FIRST = 7;
+  const ws = wb.addWorksheet('Planning', {views: [{state: 'frozen', xSplit: FIX, ySplit: HR}], pageSetup: {paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: {left: 0.3, right: 0.3, top: 0.4, bottom: 0.5, header: 0.2, footer: 0.2}}});
+  ws.columns = [{width: 6}, {width: 44}, {width: 7}, {width: 7}, {width: 12}, {width: 12}, {width: 8}, {width: 8}, {width: 16}].concat(W.cols.map(()=> ({width: W.unit === 1 ? 2.6 : 3.4})));
+  ws.pageSetup.printTitlesRow = '1:' + HR;
+  const thin = {style: 'thin', color: {argb: 'FFD5DBE3'}}, border = {top: thin, left: thin, bottom: thin, right: thin};
+  const fillOf = argb=> ({type: 'pattern', pattern: 'solid', fgColor: {argb: argb}});
+  [1, 2, 3].forEach(r=> ws.getRow(r).height = 16);
+  if(logoId !== null) ws.addImage(logoId, {tl: {col: 0, row: 0}, ext: {width: 140, height: 46}});
+  ws.mergeCells(1, 4, 1, FIX + 6); const tt = ws.getCell(1, 4); tt.value = (m.mode === 'rattrapage' ? 'PLANNING DE RATTRAPAGE' : "PLANNING D'EXÉCUTION") + ' — Diagramme de Gantt'; tt.font = {bold: true, size: 15, color: {argb: 'FF1F4E79'}}; tt.alignment = {horizontal: 'left', vertical: 'middle'};
+  ws.mergeCells(2, 4, 2, FIX + 6); const t2 = ws.getCell(2, 4); t2.value = (m.projet ? 'Projet : ' + m.projet : '') + (sc ? '   |   Scénario : ' + _gtScName(sc) : ''); t2.font = {bold: true, size: 10};
+  ws.mergeCells(3, 4, 3, FIX + 6); const t3 = ws.getCell(3, 4); t3.value = 'Début : ' + _gtFr(m.mode === 'rattrapage' ? m.aujourdhui : (v.startMs || m.debut)) + '   |   Fin prévue : ' + _gtFr(v.finishMs) + (m.deadline != null ? '   |   Délai contractuel : ' + _gtFr(m.deadline) : '') + (v.delay != null ? '   |   ' + (v.delay > 0 ? 'Retard : ' + v.delay + ' j' : 'Dans les délais') : ''); t3.font = {size: 10, color: {argb: v.delay > 0 ? 'FFB91C1C' : 'FF166534'}, bold: true};
+  [['N°', 1], ['Tâche', 2], ['Lot', 3], ['Durée (j)', 4], ['Début', 5], ['Fin', 6], ['% fait', 7], ['Critique', 8], ['Prédécesseurs', 9]].forEach(([t, col])=>{ ws.mergeCells(5, col, HR, col); const cell = ws.getCell(5, col); cell.value = t; cell.font = {bold: true, color: {argb: 'FFFFFFFF'}}; cell.fill = fillOf('FF1F4E79'); cell.alignment = {horizontal: 'center', vertical: 'middle', wrapText: true}; cell.border = border; });
+  // رؤوس الأسابيع/الأيام والشهور
+  let cs = 0;
+  W.cols.forEach((ms, j)=>{
+    const d = new Date(ms), col = FIX + 1 + j, key = d.getUTCFullYear() + '-' + d.getUTCMonth(), prev = j ? new Date(W.cols[j - 1]) : null;
+    if(!prev || prev.getUTCFullYear() + '-' + prev.getUTCMonth() !== key){ cs = col; }
+    const nx = j + 1 < W.cols.length ? new Date(W.cols[j + 1]) : null, last = !nx || nx.getUTCFullYear() + '-' + nx.getUTCMonth() !== key;
+    const mc = ws.getCell(5, col); mc.fill = fillOf(d.getUTCMonth() % 2 ? 'FF2F5F8F' : 'FF1F4E79'); mc.border = border;
+    if(last){ if(col > cs) ws.mergeCells(5, cs, 5, col); const lc = ws.getCell(5, cs); lc.value = GT_MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear(); lc.font = {bold: true, size: 9, color: {argb: 'FFFFFFFF'}}; lc.alignment = {horizontal: 'center', vertical: 'middle'}; }
+    const hc = ws.getCell(HR, col); hc.value = W.unit === 1 ? d.getUTCDate() : String(d.getUTCDate()).padStart(2, '0') + '/' + String(d.getUTCMonth() + 1).padStart(2, '0'); hc.font = {size: 8, bold: true, color: {argb: 'FF1F3A5F'}}; hc.fill = fillOf('FFE8F0FA'); hc.border = border; hc.alignment = {horizontal: 'center', vertical: 'middle', textRotation: W.unit === 1 ? 0 : 90};
+  });
+  ws.getRow(5).height = 18; ws.getRow(HR).height = W.unit === 1 ? 16 : 30;
+  const rows = _gtRows(R, v), depTxt = id=>{ const d = R.defs.find(x=> x.id === id); return d ? d.deps.map(x=> x.id + (x.type !== 'FS' ? ':' + x.type : '') + (x.lag ? (x.lag > 0 ? '+' : '') + x.lag : '')).join(', ') : ''; };
+  const wkOf = ms=>{ for(let j = 0; j < W.cols.length; j++){ if(ms >= W.cols[j] && ms < W.cols[j] + W.unit * GT_DAY) return j; } return -1; };
+  const todayJ = (m.mode === 'rattrapage' || (m.aujourdhui >= m.debut)) ? wkOf(m.aujourdhui) : -1, dlJ = m.deadline != null ? wkOf(m.deadline) : -1;
+  rows.forEach((r, k)=>{
+    const rr = FIRST + k, t = r.t;
+    for(let col = 1; col <= NCOL; col++){ const cell = ws.getCell(rr, col); cell.border = border; if(k % 2 && col <= FIX) cell.fill = fillOf('FFF8FAFC'); }
+    const put = (col, val, o)=>{ const cell = ws.getCell(rr, col); cell.value = val; if(o && o.fmt) cell.numFmt = o.fmt; cell.alignment = Object.assign({vertical: 'middle'}, o && o.al); if(o && o.font) cell.font = o.font; };
+    put(1, t ? t.id : '', {al: {horizontal: 'center'}});
+    put(2, t ? t.nom : r.nm.replace(/^[◆🏁🎯]\s*/u, ''), {al: {wrapText: true}, font: {bold: !!(t && t.crit), color: {argb: t && t.crit ? 'FFB91C1C' : 'FF111827'}}});
+    put(3, t ? t.lot : '', {al: {horizontal: 'center'}});
+    put(4, t ? (t.done ? 'fait' : t.d) : '', {al: {horizontal: 'center'}});
+    put(5, t ? (t.startMs != null ? new Date(t.startMs) : '') : new Date(r.ms), {fmt: 'dd/mm/yyyy', al: {horizontal: 'center'}});
+    put(6, t && t.endMs != null ? new Date(t.endMs) : '', {fmt: 'dd/mm/yyyy', al: {horizontal: 'center'}});
+    put(7, t ? Math.round(t.av) / 100 : '', {fmt: '0%', al: {horizontal: 'center'}});
+    put(8, t && t.crit ? 'Oui' : '', {al: {horizontal: 'center'}, font: {bold: true, color: {argb: 'FFB91C1C'}}});
+    put(9, t ? depTxt(t.id) : '', {font: {size: 9, color: {argb: 'FF64748B'}}});
+    W.cols.forEach((ms, j)=>{
+      const col = FIX + 1 + j, wEnd = ms + W.unit * GT_DAY - 1, cell = ws.getCell(rr, col); let bg = null;
+      if(t && t.startMs != null && t.startMs <= wEnd && t.endMs + GT_DAY - 1 >= ms) bg = t.crit ? 'FFD64545' : 'FF2F6DB5';
+      else if(!t && r.ms != null && r.ms <= wEnd && r.ms >= ms) bg = r.dl ? 'FFDC2626' : (r.fin ? 'FF0F766E' : 'FFB45309');
+      else if(W.unit === 1 && new Date(ms).getUTCDay() === 0) bg = 'FFEFF1F4';
+      if(bg) cell.fill = fillOf(bg);
+      if(j === todayJ) cell.border = Object.assign({}, border, {left: {style: 'medium', color: {argb: 'FF16A34A'}}});
+      if(j === dlJ) cell.border = Object.assign({}, cell.border || border, {right: {style: 'medium', color: {argb: 'FFDC2626'}}});
+    });
+  });
+  const lr = FIRST + rows.length + 1; ws.mergeCells(lr, 1, lr, 14);
+  const lg = ws.getCell(lr, 1); lg.value = 'Rouge = tâche critique · Bleu = tâche normale · Bordure verte = aujourd\'hui · Bordure rouge = délai contractuel · Jours ouvrés : ' + m.semaine + '/7'; lg.font = {size: 9, italic: true, color: {argb: 'FF475569'}};
+  ws.headerFooter.oddFooter = '&L' + brand + '&CPlanning&RPage &P / &N';
+  // ورقة السيناريوهات
+  if(R.scen.length){
+    const w2 = wb.addWorksheet('Scénarios', {pageSetup: {paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0}});
+    w2.columns = [{width: 44}, {width: 13}, {width: 16}, {width: 9}, {width: 12}, {width: 70}];
+    w2.mergeCells('A1:F1'); w2.getCell('A1').value = 'COMPARAISON DES SCÉNARIOS'; w2.getCell('A1').font = {bold: true, size: 14, color: {argb: 'FF1F4E79'}};
+    ['Scénario', 'Fin prévue', 'Écart / délai', 'Gain (j)', 'Recommandé', 'Actions'].forEach((h, i)=>{ const cell = w2.getCell(3, i + 1); cell.value = h; cell.font = {bold: true, color: {argb: 'FFFFFFFF'}}; cell.fill = fillOf('FF1F4E79'); cell.border = border; cell.alignment = {horizontal: 'center'}; });
+    [{nom: 'Situation actuelle (sans action)', s: R.base, rec: false, gain: null, act: ''}].concat(R.scen.map(x=> ({nom: _gtScName(x), s: x.s, rec: x.rec, gain: x.gain, act: _gtActsFr(R, x) + (x.note && !containsArabic(x.note) ? ' | ' + x.note : '')}))).forEach((x, i)=>{
+      const r = 4 + i; [x.nom, x.s.finishMs != null ? new Date(x.s.finishMs) : '', x.s.delay == null ? '-' : (x.s.delay > 0 ? '+' + x.s.delay + ' j' : 'Dans les délais'), x.gain == null ? '' : x.gain, x.rec ? 'Oui' : '', x.act].forEach((val, k)=>{ const cell = w2.getCell(r, k + 1); cell.value = val; cell.border = border; cell.alignment = {vertical: 'top', wrapText: true, horizontal: k >= 1 && k <= 4 ? 'center' : 'left'}; if(k === 1) cell.numFmt = 'dd/mm/yyyy'; if(x.rec) cell.fill = fillOf('FFE6F4EA'); });
+    });
+  }
+  // ورقة الفرضيات
+  const notes = R.hyp.map(h=> ['Hypothèse', h]).concat(R.warn.map(w=> ['À vérifier', w.fr]), [['Note', 'Durées basées sur les usages courants du bâtiment au Maroc ; dates calculées par l\'application sur ' + m.semaine + ' jours ouvrés par semaine.']]);
+  const w4 = wb.addWorksheet('Hypothèses', {pageSetup: {paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0}});
+  w4.columns = [{width: 16}, {width: 120}]; w4.mergeCells('A1:B1'); w4.getCell('A1').value = 'HYPOTHÈSES ET OBSERVATIONS'; w4.getCell('A1').font = {bold: true, size: 14, color: {argb: 'FF1F4E79'}};
+  notes.forEach((n, i)=>{ const r = 3 + i; w4.getCell(r, 1).value = n[0]; w4.getCell(r, 2).value = n[1]; w4.getCell(r, 1).font = {bold: true, color: {argb: /vérifier/i.test(n[0]) ? 'FFB45309' : 'FF1F4E79'}}; w4.getCell(r, 2).alignment = {wrapText: true, vertical: 'top'}; for(let k = 1; k <= 2; k++) w4.getCell(r, k).border = border; });
+  return new Blob([await wb.xlsx.writeBuffer()], {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+
+/* ---------- وضع عليوة: متري ولا جدولة زمنية (كيبدا غير ملي المستخدم كيطلب صراحة) ---------- */
+const GT_STRONG_RX = /(gantt|جدول\s*زمني|الجدول\s*الزمني|جدول\s*زمنية|مخطط\s*زمني|\bplanning\b|calendrier\s+d['’]?\s*ex[eé]cution|programme\s+d['’]?\s*ex[eé]cution|تدارك\s*(?:ال)?تأخ[ي]?ر|rattrapage|برنامج\s*(?:ال)?(?:تنفيذ|أشغال|اشغال))/i;
+function _aliouaStickyGet(){ try{ const o = JSON.parse(localStorage.getItem('alioua_btp_mode') || 'null'); return (o && o.until > Date.now()) ? o.k : null; }catch(e){ return null; } }
+function _aliouaStickySet(k){ try{ localStorage.setItem('alioua_btp_mode', JSON.stringify({k: k, until: Date.now() + 90 * 60000})); }catch(e){} }
+function _aliouaMode(msgs){
+  try{
+    if(typeof currentRole !== 'undefined' && currentRole !== 'admin') return null;
+    const q = _bqLastUserText(msgs);
+    if(GT_STRONG_RX.test(q)){ _aliouaStickySet('gantt'); return 'gantt'; }       // الجدولة والمتري ما كيبداوش غير ملي كيطلبهم المستخدم صراحة
+    if(BQ_STRONG_RX.test(q)){ _aliouaStickySet('metre'); return 'metre'; }
+    if(BQ_OFFTOPIC_RX.test(q) || BQ_STATUS_RX.test(q)) return null;
+    const rec = (msgs || []).slice(-24);                                            // وضع «لاصق»: آخر كتلة كاينة فالمحادثة كتحدد الوضع
+    for(let i = rec.length - 1; i >= 0; i--){
+      const m = rec[i]; if(!m || m.role === 'user' || typeof m.text !== 'string') continue;
+      if(m.text.indexOf('```gantt') >= 0){ _aliouaStickySet('gantt'); return 'gantt'; }
+      if(m.text.indexOf('```bordereau') >= 0 || m.text.indexOf('```memoire') >= 0){ _aliouaStickySet('metre'); return 'metre'; }
+    }
+    const k = _aliouaStickyGet();
+    return (k && q.trim()) ? k : null;
+  }catch(e){ return null; }
+}
+function _metreurActive(msgs){ return _aliouaMode(msgs) === 'metre'; }
+function _ganttActive(msgs){ return _aliouaMode(msgs) === 'gantt'; }
+// آخر جدول زمني حسبو التطبيق كيتزاد للبرومت (أسئلة المتابعة كتتجاوب من التواريخ الدقيقة)
+function _gtContext(msgs){
+  try{
+    for(let i = (msgs || []).length - 1; i >= 0; i--){
+      if(!_gtHasBlock(msgs[i])) continue;
+      const rx = /```gantt\s*([\s\S]*?)```/g, t = _gtCloseUnclosed(msgs[i].text); let m, last = null; while((m = rx.exec(t)) !== null) last = m[1];
+      const p = last ? _gtParseBlock(last) : null; if(!p) return '';
+      const R = computeGantt(p.d);
+      return '\n\n[آخر جدول زمني — التواريخ محسوبة بدقة بالتطبيق: استعملها للأجوبة وما تحسبش بيدك. وإلا بغا المستخدم تعديل ولّد كتلة gantt جديدة كاملة]\n' + gtRecapText(R) + (R.warn.length ? '\nتنبيهات: ' + R.warn.slice(0, 6).map(w=> w.ar).join(' | ') : '');
+    }
+  }catch(e){}
+  return '';
+}
+
+/* ---------- برومت الجدولة الزمنية ديال عليوة ---------- */
+const GT_RULE_RAW = `
+
+[وضع الجدولة الزمنية — عليوة planificateur]
+نتا «عليوة»: مهندس planning محترف كبير (20 عام) فأوراش البناء بالمغرب، وخدّام مع مقاول محترف. تعامل معاه بمستوى المحترفين: بلا شروحات للمبتدئين، بلا أسئلة ماشي ضرورية، وافهم قصدو من كلمة وحدة. التطبيق هو اللي كيحسب التواريخ والمسار الحرج والتأخر والسيناريوهات (CPM) وكيرسم Gantt وPDF وExcel؛ نتا كتعطي المهام والمدد والتبعيات فكتلة gantt. ما تكتب حتى تاريخ للمهام ولا جدول Markdown.
+الجدولة كتبدا غير ملي المستخدم كيطلبها صراحة. أي طلب آخر جاوب عليه عادي بلا كتلة.
+
+## 1) نوعان من الطلبات
+### أ) جدول زمني لمشروع (mode:"plan")
+- **من العقد**: معطيات الورش (بداية العقد، الأجل، البنود المتعاقد عليها) كتجيك فآخر هاد البرومت. حول بنود العقد لمهام مرتبة بترتيب الورش (بند واحد ولا عدة مهام)، وحط "delai_jours" و"debut" من العقد و**"caler":true**: التطبيق كيقسم الأجل التعاقدي على المهام (كيعاير المدد باش الإنجاز يوصل للأجل بالضبط). المدد اللي تعطي كتكون **النسب المتعارف عليها** بين المهام والتطبيق كيضبطها.
+- **إلا عطاك المستخدم مدة معينة** (شهور/أيام/تاريخ نهاية): اعتمدها: "delai_jours" (ولا "echeance":"YYYY-MM-DD") مع caler:true.
+- **بلا عقد ولا مدة**: استعمل المدد المتعارف عليها (جدول تحت) بلا caler، وقول فـ hyp أنها تقديرية.
+- تاريخ البداية: من العقد أو من المستخدم، وإلا اليوم (واذكر ذلك فـ hyp).
+### ب) تدارك التأخر (mode:"rattrapage")
+- المعطيات (التاريخ اليوم، بداية العقد، الأجل، نسبة إنجاز كل بند) كتجيك من التطبيق. حط "aujourdhui" (تاريخ اليوم) و"av" (نسبة الإنجاز %) لكل مهمة؛ المنجز كامل av=100. المهام اللي ما عندها نسبة مسجلة: قدّرها من نسبة الإنجاز الإجمالية وقل ذلك فـ hyp.
+- التطبيق كيحسب الباقي من اليوم، وتاريخ الإنهاء المتوقع، والتأخر عن الأجل، والغرامة التقريبية (إلا حطيتي "penalite_jour" المسجلة فالعقد)، وكيزيد **سيناريوهات تلقائية** (تعزيز الفرق، 7/7، تعزيز قوي).
+- نتا زيد 1 إلى 3 سيناريوهات **مختلفة على التلقائية** وواقعية: تداخل مهام ("chevauchement")، تعزيز فرق على مهام معينة (factor ≤ 2 وبررو)، خدمة 7/7 (semaine:7) على مهام محددة، إعادة ترتيب/تشغيل متوازي لحرفيين مختلفين، تسريع طلب المواد. كل سيناريو: nom (بالفرنسية)، note (دارجة قصيرة)، cout (الكلفة والمخاطر بالدارجة)، actions، recommande (واحد فقط). **ما تخترعش تواريخ إنهاء**: التطبيق هو اللي كيحسبها.
+
+## 2) المدد المتعارفة (بأيام العمل، تقريبية لفيلا R+1 ≈ 250–300 م²؛ كبّر ولا صغّر حسب الحجم والكميات والفرق)
+Installation de chantier 3–5 · Terrassements 6–10 · Fondations (propreté، semelles، longrines، soubassement) 15–25 · Élévation BA par niveau (poteaux، poutres، dalle) 20–30 · Escaliers/acrotères 5–8 · Maçonnerie par niveau 15–25 · Étanchéité 5–8 · Plomberie/électricité encastrées 10–15 · Enduits int.+ext. 25–35 · Chape + carrelage/revêtements 25–35 · Menuiserie (pose) 12–20 · Faux plafond/plâtrerie 10–15 · Peinture 18–25 · Finitions/nettoyage/réception 6–10 · Aménagements extérieurs 10–20. المجموع المعتاد لفيلا R+1 حوالي 8–12 شهر. مشروع آخر (عمارة، مستودع، محل...): عدّل حسب طبيعتو.
+**التبعيات المعتادة**: fondations بعد terrassements؛ maçonnerie بعد décoffrage ديال دالة نفس المستوى (تداخل "SS+10" معقول)؛ étanchéité بعد آخر دالة؛ plomberie/électricité encastrées بعد maçonnerie وقبل enduits؛ carrelage بعد enduits وchape؛ peinture بعد enduits والمنجّرة؛ finitions فالأخير. فكر فالمسارات المتوازية (مثلاً menuiserie مع carrelage).
+
+## 3) صيغة الكتلة (JSON صحيح 100%: بلا تعليقات ولا فواصل زايدة، النصوص بالفرنسية التقنية)
+§§§gantt
+{"projet":"Villa R+1 — M. X","mode":"plan","debut":"2026-12-01","delai_jours":210,"delai_type":"calendaires","caler":true,"semaine":6,"aujourdhui":"2026-12-02",
+"hyp":["Début = date de l'OS","Durées usuelles, calées sur le délai du contrat"],
+"taches":[
+ {"id":"A","nom":"Installation de chantier","lot":"01","duree":4,"apres":[]},
+ {"id":"B","nom":"Terrassements","lot":"02","duree":8,"apres":["A"]},
+ {"id":"C","nom":"Fondations BA","lot":"03","duree":18,"apres":["B"]},
+ {"id":"D","nom":"Élévation BA RDC","lot":"04","duree":25,"apres":["C"]},
+ {"id":"E","nom":"Maçonnerie RDC","lot":"05","duree":20,"apres":["D:SS+10"]}],
+"jalons":[{"nom":"Fin gros œuvre","apres":"E"}]}
+§§§
+- **tache**: id (حروف/أرقام قصيرة بلا فراغ ولا "-")، nom، lot (اختياري)، duree (أيام عمل صحيحة)، apres (تبعيات): "A" = ينتهي A ثم يبدا (FS)، "A+2" = بعد يومين، "A-3" = تداخل 3 أيام، "A:SS+5" = يبدا بعد 5 أيام من بداية A، "A:FF" = ينتهيو مع بعض؛ av (% الإنجاز، غير فـ rattrapage)، fixe:true (مدة ما تتبدلش بالمعايرة)، renfort_max (أقصى تعزيز)، res (فرق/ملاحظة).
+- المجموعة كلها فالدارجة/الفرنسية بلا إيموجي فـ nom. 8 إلى 30 مهمة حسب المشروع (ماشي أكثر من 45).
+- **scenarios** (غير فـ rattrapage): [{"nom":"Chevauchement dalle/maçonnerie","note":"...","cout":"...","actions":[{"t":"D","facteur":1.5}],"chevauchement":[{"t":"E","apres":"D:SS+5"}],"semaine":7,"recommande":true}]. "chevauchement" كيعوض تبعيات المهمة.
+- الأجل: "delai_jours" بالأيام التقويمية (الافتراضي) ولا "delai_type":"ouvres". الأحد ماشي يوم عمل من الافتراضي ("semaine":6)، و"feries":["YYYY-MM-DD"] إلا ذكرهم المستخدم.
+- **التعديل**: إلا طلب المستخدم تغيير مهمة/مدة/ترتيب، عاود كتب الكتلة كاملة محيّنة. التواريخ والأجل والغرامة وأيام العمل كيبدّلهم المستخدم بنفسو من زر «⚙️ التواريخ والإعدادات»، ما تعاودش الكتلة من أجلهم.
+
+## 4) الانضباط
+- دير غير اللي طلب المستخدم بالضبط. ابدا مباشرة، بلا لائحة فرضيات وبلا أسئلة. الفرضيات اللي استعملتي فعلاً فقط فـ hyp (1 إلى 4 جمل). السؤال الوحيد المسموح: ورش ما حدّدوش المستخدم (وعندو أكثر من ورش)، ولا بيانات أساسية مفقودة فعلاً (مثلاً ما كاين لا عقد لا مدة لا بنود) — سؤال واحد قصير.
+- كل تصحيح ولا تعليمة دايمة (عدد العمال، أيام ما كاينش فيها خدمة، ترتيب مفضل...) طبقها وسجلها بكتلة memoire (صنف "regle"/"fait") كيف فالمتري.
+- البلان والملفات والذاكرة (فالأسفل) كلهم متاحين: ما تطلبش من المستخدم يعاود يعطيك شي حاجة عندك.
+
+## 5) شكل الجواب
+«🧠 عليوة:» + سطر ولا سطرين (شنو جدولتي ومن أي معطيات) ← كتلة gantt وحدة ← كتلة memoire (إلا كاين جديد) ← فالأخير أقصى 3 أسطر: فرضية رئيسية، ولا اقتراح (مثلاً «واش نعمل سيناريو آخر؟»). ما تعاودش التواريخ فالكلام (التطبيق كيعرضها).`;
+const GT_RULE = GT_RULE_RAW.replace(/§§§/g, '```');
+
 
 const chatEl = document.getElementById('chat');
 const inputEl = document.getElementById('msgInput');
@@ -3748,9 +4460,9 @@ function stripLatex(t){
 
 /* ---------- عرض غني: نص + جداول + رسوم بيانية + صور + مواعيد ---------- */
 function renderRichBotContent(container, rawText){
-  rawText = _bqCloseUnclosed(rawText);   // كتلة bordereau ما تسدّاتش (الجواب تقطع)
+  rawText = _gtCloseUnclosed(_bqCloseUnclosed(rawText));   // كتلة bordereau ما تسدّاتش (الجواب تقطع)
   // نقسم النص لأجزاء: كتل chart، كتل image، كتل add_appointment، وبقية النص
-  const blockRegex = /```chart\s*([\s\S]*?)```|```add_appointment\s*([\s\S]*?)```|```report\s*([\s\S]*?)```|```image:\s*([\s\S]*?)```|```image:\s*(.+)|```metre\s*([\s\S]*?)```|```devis\s*([\s\S]*?)```|```tree\s*([\s\S]*?)```|```bordereau\s*([\s\S]*?)```|```memoire\s*([\s\S]*?)```/g;
+  const blockRegex = /```chart\s*([\s\S]*?)```|```add_appointment\s*([\s\S]*?)```|```report\s*([\s\S]*?)```|```image:\s*([\s\S]*?)```|```image:\s*(.+)|```metre\s*([\s\S]*?)```|```devis\s*([\s\S]*?)```|```tree\s*([\s\S]*?)```|```bordereau\s*([\s\S]*?)```|```memoire\s*([\s\S]*?)```|```gantt\s*([\s\S]*?)```/g;
   let lastIndex = 0;
   let match;
   const parts = [];
@@ -3764,6 +4476,7 @@ function renderRichBotContent(container, rawText){
     else if(match[8] !== undefined){ parts.push({type:'tree', content: match[8].trim()}); }
     else if(match[9] !== undefined){ parts.push({type:'bordereau', content: match[9].trim()}); }
     else if(match[10] !== undefined){ parts.push({type:'memoire', content: match[10].trim()}); }
+    else if(match[11] !== undefined){ parts.push({type:'gantt', content: match[11].trim()}); }
     else{ parts.push({type:'image', content: (match[4] !== undefined ? match[4] : match[5]).trim()}); }
     lastIndex = blockRegex.lastIndex;
   }
@@ -3789,6 +4502,8 @@ function renderRichBotContent(container, rawText){
       try{ appendBordereauCard(container, part.content); }catch(e){ console.error('bordereau:', e); appendTextWithTables(container, '⚠️ تعذر عرض جدول المتري المحترف.'); }
     }else if(part.type === 'memoire'){
       try{ appendMemoryChip(container, part.content); }catch(e){ console.error('memoire:', e); }
+    }else if(part.type === 'gantt'){
+      try{ appendGanttCard(container, part.content); }catch(e){ console.error('gantt:', e); appendTextWithTables(container, '⚠️ تعذر عرض الجدول الزمني.'); }
     }else if(part.type === 'image'){
       appendImage(container, part.content);
     }
@@ -5149,7 +5864,7 @@ function showTyping(){
   div.className = 'typing';
   div.id = 'typingIndicator';
   div.innerHTML = '<span></span><span></span><span></span>';
-  try{ const _ag = _isAgentQ(_bqLastUserText(messages)), _mtp = _metreurActive(messages); if(_ag || _mtp){ div.style.flexWrap = 'wrap'; div.style.maxWidth = '85%'; div.insertBefore(_aliouaHeader(true), div.firstChild); } if(_mtp){ const lb = document.createElement('div'); lb.style.cssText = 'flex-basis:100%; font-size:12px; opacity:.85; margin-top:6px;'; lb.textContent = '📐 عليوة كيقرا البلان ويحسب المتري... (ممكن ياخد دقيقة ولا أكثر)'; div.appendChild(lb); } }catch(e){}
+  try{ const _ag = _isAgentQ(_bqLastUserText(messages)), _mtp = _metreurActive(messages), _gtp = _ganttActive(messages); if(_ag || _mtp || _gtp){ div.style.flexWrap = 'wrap'; div.style.maxWidth = '85%'; div.insertBefore(_aliouaHeader(true), div.firstChild); } if(_mtp || _gtp){ const lb = document.createElement('div'); lb.style.cssText = 'flex-basis:100%; font-size:12px; opacity:.85; margin-top:6px;'; lb.textContent = _gtp ? '📆 عليوة كيجدول المشروع ويحسب التواريخ... (ممكن ياخد دقيقة)' : '📐 عليوة كيقرا البلان ويحسب المتري... (ممكن ياخد دقيقة ولا أكثر)'; div.appendChild(lb); } }catch(e){}
   chatEl.appendChild(div);
   chatEl.scrollTop = chatEl.scrollHeight;
 }
@@ -6055,9 +6770,9 @@ async function sendMessage(){
   renderMessages();
   saveHistory();
 
-  const _mtx = _metreurActive(messages);
+  const _gtx = _ganttActive(messages), _mtx = _metreurActive(messages) || _gtx;
   if(_mtx && !getApiKey()){
-    messages.push({role:'model', text:'📐 المتري المحترف (قراءة البلانات وحساب الكميات) خاصو مفتاح Gemini مفعّل، حيت الجدول الكامل كبير وكيحتاج موديل قوي. ضيف مفتاح Gemini من الإعدادات ⚙️ وعاود الطلب.', time:Date.now()});
+    messages.push({role:'model', text:'📐 المتري والجدولة الزمنية (القراءة والحساب والتخطيط) خاصهم مفتاح Gemini مفعّل، حيت الجدول الكامل كبير وكيحتاج موديل قوي. ضيف مفتاح Gemini من الإعدادات ⚙️ وعاود الطلب.', time:Date.now()});
     renderMessages();
     saveHistory();
     return;
@@ -6125,7 +6840,7 @@ async function sendMessage(){
           : (attMB > 4 ? `\nالمرفق كبير (≈${attMB.toFixed(1)} ميجا) والاتصال ما قدرش يرفعو. جرب بـ WiFi، ولا قسّم/صغّر الملف.` : '\nتأكد من الإنترنت وعاود كتب طلبك.'));
       }
       if(errLog.length) friendly += '\n🔎 ' + errLog.join('\n🔎 ');
-      if(_mtx) friendly += '\n📐 المتري المحترف كيخدم غير بـ Gemini (باش البلان ما يضيعش). البلانات محفوظة، عاود الطلب من بعد شوية.';
+      if(_mtx) friendly += '\n📐 المتري والجدولة كيخدمو غير بـ Gemini. البلانات محفوظة، عاود الطلب من بعد شوية.';
       messages.push({role:'model', text:friendly, time:Date.now()});
       renderMessages();
       saveHistory();
@@ -6251,17 +6966,19 @@ function buildAccountingSnapshotText(){
 async function callGemini(key, msgs){
   // الملفات (صور/PDF) كنصيفطوها غير من آخر رسالة فيها مرفق، والباقي كيتعوض بملاحظة — باش الطلب ما يتجاوزش 20MB
   const _mt = _metreurActive(msgs);   // وضع المتري المحترف: Pro + ميزانية كبيرة + ذاكرة (البلانات المحفوظة + آخر 30 رسالة)
+  const _gt = _ganttActive(msgs);   // وضع الجدولة الزمنية (Gantt)
   let _lib = null; if(_mt){ try{ _lib = await _bqPlanLib(); }catch(e){} }   // مكتبة البلانات المحفوظة (كتبقى حتى بعد إعادة فتح التطبيق)
-  const _gN = _mt ? 30 : 14;
+  const _gN = (_mt || _gt) ? 30 : 14;
   const _gBase = Math.max(0, msgs.length - _gN);
   const _gAttIdx = _lastAttachmentIndex(msgs, _gN);
   const _gSlice = msgs.slice(-_gN), _gFiles = _fileCtx(_gSlice, 200000, 120000);   // نص ملفات Excel/Word/... كيتصيفط كنص عادي
-  let _lastBq = -1; if(_mt) _gSlice.forEach((m, k)=>{ if(_bqHasBlock(m)) _lastBq = k; });
+  let _lastBq = -1, _lastGt = -1; if(_mt) _gSlice.forEach((m, k)=>{ if(_bqHasBlock(m)) _lastBq = k; }); if(_gt) _gSlice.forEach((m, k)=>{ if(_gtHasBlock(m)) _lastGt = k; });
   let _inlineB64 = 0;
   const contents = _gSlice.map((m, k)=>{
     const parts = [];
     let _mtext = m.text || '';
     if(_mt && k < _lastBq && _bqHasBlock(m)) _mtext = _mtext.replace(/```bordereau[\s\S]*?```/g, '[جدول متري سابق — تحذف من السياق لتخفيف الطلب؛ آخر نتائج محسوبة فملخص النظام]');
+    if(_gt && k < _lastGt && _gtHasBlock(m)) _mtext = _mtext.replace(/```gantt[\s\S]*?```/g, '[جدول زمني سابق — تحذف من السياق لتخفيف الطلب؛ آخر تواريخ محسوبة فملخص النظام]');
     const _tx = _mtext + (_gFiles[k] ? (_mtext ? '\n\n' : '') + _gFiles[k] : '');
     if(_tx) parts.push({text: _tx});
     const _ims = (m.images && m.images.length) ? m.images : (m.image ? [m.image] : []);
@@ -6303,9 +7020,9 @@ async function callGemini(key, msgs){
 
   async function tryModel(modelId, noThink){
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${key}`;
-    const gc = {temperature: (_gFresh || _mt) ? 0.1 : 0.2, maxOutputTokens: _mt ? 60000 : (_gFresh ? 20000 : 10240)};
+    const gc = {temperature: (_gFresh || _mt || _gt) ? 0.1 : 0.2, maxOutputTokens: _mt ? 60000 : (_gt ? 40000 : (_gFresh ? 20000 : 10240))};
     // Pro كيفكر دائماً وكيستهلك من maxOutputTokens: كنحدو التفكير باش الجواب ما يتقطعش ولا يجي خاوي
-    if(!noThink && /gemini-2\.5-pro/.test(modelId)) gc.thinkingConfig = { thinkingBudget: _mt ? 16384 : (_gFresh ? 8192 : 4096) };
+    if(!noThink && /gemini-2\.5-pro/.test(modelId)) gc.thinkingConfig = { thinkingBudget: _mt ? 16384 : (_gt ? 12288 : (_gFresh ? 8192 : 4096)) };
     let res;
     try{
       res = await fetch(url, {
@@ -6325,7 +7042,7 @@ async function callGemini(key, msgs){
 
   // سلم الموديلات: (Pro للبلانات) ← MODEL ← FALLBACK. أي موديل ما نجحش (404/400/403/429/5xx) كنعدّيو للموالي، وآخر واحد هو اللي كيحدد الخطأ.
   const _order = [];
-  if(_gFresh || _mt) _order.push(PRO_MODEL);
+  if(_gFresh || _mt || _gt) _order.push(PRO_MODEL);
   [MODEL, FALLBACK_MODEL].forEach(m=>{ if(!_order.includes(m)) _order.push(m); });
   let res = null;
   for(let i = 0; i < _order.length; i++){
@@ -6396,7 +7113,7 @@ function _yunusFullSystemPrompt(msgs, compact){
   const _recentUser = msgs.filter(m=>m.role==='user').slice(-2).map(m=>m.text || '').join(' ');
   let accountingSnapshot = accountingSnapshotNeeded(_recentUser || lastUserMsg) ? buildAccountingSnapshotText() : '';
   if(compact && accountingSnapshot.length > 7000) accountingSnapshot = accountingSnapshot.slice(0, 7000) + '\n… (باقي البيانات مقتطع لضيق الحدود)';
-  return (compact ? _yunusCompactPrompt() : SYSTEM_PROMPT) + YUNUS_DARIJA_RULE + YUNUS_ROUTING_RULE + (msgs.some(m=> m && m.files && m.files.length) ? YUNUS_FILES_RULE : '') + (voiceChatActive ? VOICE_CALL_RULE : '') + `\n\nمعلومة مهمة: التاريخ اليوم هو ${todayStr} (${dayName})، والوقت الحالي ${timeStr}. استعمل هاد المعلومة لحساب أي تاريخ نسبي يذكره المستخدم.` + (accountingSnapshot || YUNUS_ACCT_MISSING) + _metreContext(msgs) + _bqContext(msgs);
+  return (compact ? _yunusCompactPrompt() : SYSTEM_PROMPT) + YUNUS_DARIJA_RULE + YUNUS_ROUTING_RULE + (msgs.some(m=> m && m.files && m.files.length) ? YUNUS_FILES_RULE : '') + (voiceChatActive ? VOICE_CALL_RULE : '') + `\n\nمعلومة مهمة: التاريخ اليوم هو ${todayStr} (${dayName})، والوقت الحالي ${timeStr}. استعمل هاد المعلومة لحساب أي تاريخ نسبي يذكره المستخدم.` + (accountingSnapshot || YUNUS_ACCT_MISSING) + _metreContext(msgs) + _bqContext(msgs) + _gtContext(msgs);
 }
 
 async function _openAiStyleCall(url, apiKey, body, providerName){
@@ -8685,6 +9402,7 @@ function speakViaGoogleTTS(text, onStatus){
       .replace(/```tree[\s\S]*?```/g, ' فيه شجرة بالرد. ')
       .replace(/```bordereau[\s\S]*?```/g, ' فيه جدول متري احترافي بالرد. ')
       .replace(/```memoire[\s\S]*?```/g, ' ')
+      .replace(/```gantt[\s\S]*?```/g, ' فيه جدول زمني Gantt بالرد. ')
       .replace(/```metre[\s\S]*?```/g, ' فيه جدول متري بالرد. ')
       .replace(/```image:[\s\S]*?```/g, ' فيه صورة بالرد. ')
       .replace(/```image:.+/g, ' فيه صورة بالرد. ')
@@ -14587,7 +15305,7 @@ function buildShareBtn(blob){
 
 /* ---------- بدء التشغيل ---------- */
 // بصمة النسخة: باش تعرف شمن نسخة محملة فالتطبيق
-try{ const _v = document.createElement('div'); _v.textContent = 'نسخة 26-11-2026 (متري 4)'; _v.style.cssText = 'position:fixed; left:8px; bottom:4px; font-size:10px; opacity:.5; color:#999; z-index:99998; pointer-events:none;'; document.body.appendChild(_v); }catch(e){}
+try{ const _v = document.createElement('div'); _v.textContent = 'نسخة 02-12-2026 (متري + جدولة)'; _v.style.cssText = 'position:fixed; left:8px; bottom:4px; font-size:10px; opacity:.5; color:#999; z-index:99998; pointer-events:none;'; document.body.appendChild(_v); }catch(e){}
 
 if('serviceWorker' in navigator){
   window.addEventListener('load', ()=>{
@@ -14595,7 +15313,7 @@ if('serviceWorker' in navigator){
   });
   // تنظيف لمرة واحدة: يمسح النسخ القديمة المخزّنة ثم يعيد التحميل
   try{
-    const BUILD='metre-2026-11-26b';
+    const BUILD='plan-2026-12-02a';
     if(LS.getItem('alioua_build') !== BUILD){
       LS.setItem('alioua_build', BUILD);
       Promise.all([
@@ -15308,12 +16026,26 @@ const SITE_AGENT = (function(){
   }
   const _rp = renderProjects;
   renderProjects = function(){ const r = _rp.apply(this, arguments); try{ ensureUI(); }catch(e){ console.error('وكيل الأوراش:', e); } return r; };
+  function briefText(q){
+    const rows = analyse(), qq = String(q || ''), named = rows.filter(r=> r.p.name && qq.includes(r.p.name)), pick = named.length ? named : (rows.length === 1 ? rows : []), today = todayStr();
+    let h = '\n\n[معطيات الأوراش من التطبيق للجدولة — اليوم ' + today + ' — محسوبة بالكود: استعملها كما هي]\n';
+    if(!rows.length) return h + 'ما كاين حتى ورش مسجل فالتطبيق: استعمل غير اللي قالو المستخدم.';
+    if(!pick.length) h += 'الأوراش: ' + rows.map(r=> r.p.name).join(' ، ') + '\nما حدّدش المستخدم أي ورش: سولو سؤال واحد قصير (أي ورش؟) إلا ما كانش واضح من الطلب.\n';
+    pick.forEach(r=>{
+      const p = r.p, T = p.terms || {}, el = /^\d{4}-\d{2}-\d{2}$/.test(String(T.start || '')) ? Math.floor((Date.parse(today) - Date.parse(T.start)) / 864e5) : null;
+      h += '\n[ورش «' + p.name + '»] بداية العقد: ' + (T.start || 'غير مسجلة') + ' | الأجل: ' + (T.days ? T.days + ' يوم' : 'غير مسجل') + ' | الغرامة لكل يوم: ' + (T.penaltyPerDay || '—') + ' DH | سقف الغرامة: ' + (T.capPct ? T.capPct + '% من الصفقة' : '—') + ' | الإنجاز الإجمالي: ' + (r.prog !== null ? Math.round(r.prog) + '%' : 'غير محدد') + (el !== null ? ' | الأيام المنقضية: ' + el : '')
+        + '\nالبنود المتعاقد عليها ونسبة إنجاز كل بند:\n' + (scopeItems(p).map(x=> '- ' + x + ' = ' + (itemPct(p, x) === null ? 'ما تحددش' : Math.round(itemPct(p, x)) + '%')).join('\n') || '(ما كاين حتى بند فذاكرة العقد)') + '\n';
+    });
+    return (h + '\n' + statusText(q)).slice(0, 7000);
+  }
   const _sp = _yunusFullSystemPrompt;
   _yunusFullSystemPrompt = function(msgs){
     const base = _sp.apply(this, arguments);
     try{
       if(currentRole !== 'admin') return base;
-      if(_metreurActive(msgs)) return base + BQ_RULE + bqMemText();   // وضع المتري المحترف ديال عليوة (métreur)
+      const _am = _aliouaMode(msgs);
+      if(_am === 'metre') return base + BQ_RULE + bqMemText();   // وضع المتري المحترف ديال عليوة (métreur)
+      if(_am === 'gantt') return base + GT_RULE + bqMemText() + briefText(_bqLastUserText(msgs));   // وضع الجدولة الزمنية (Gantt)
       const q = ((msgs || []).slice().reverse().find(m=> m && m.role === 'user') || {}).text || '';
       const asAgent = _isAgentQ(q);
       if(!asAgent && !/مشروع|مشاريع|ورش|أوراش|اوراش|إنجاز|انجاز|تأخر|تاخر|غرامة|غرامه|عقد|ميزانية|ميزانيه|الأجل|اجل|أشغال|اشغال|بند|بنود|صفقة|متعاقد|لوط|فلوط|الدفعة|دفعات|الضمان|retenue/i.test(q)) return base;
