@@ -2564,7 +2564,7 @@ function _bqPick(o, keys){ for(let i = 0; i < keys.length; i++){ const v = o[key
 
 function _bqLine(raw){
   const o = (raw && typeof raw === 'object') ? raw : {};
-  const ln = { d: String(_bqPick(o, ['d', 'desc', 'designation']) || '').trim(), obs: String(_bqPick(o, ['obs', 'note']) || '').trim(), notes: [], bad: false, flag: false, est: !!(o.est || o.estime), err: '' };
+  const ln = { d: String(_bqPick(o, ['d', 'desc', 'designation']) || '').trim(), src: String(_bqPick(o, ['src', 'source', 'justif']) || '').trim(), obs: String(_bqPick(o, ['obs', 'note']) || '').trim(), notes: [], bad: false, flag: false, est: !!(o.est || o.estime), err: '' };
   const ev = (keys, label)=>{
     const r0 = _bqPick(o, keys); if(r0 === null) return null;
     const r = _bqEval(r0);
@@ -2679,6 +2679,27 @@ function computeBordereau(data){
   });
   if(nEst) warn(nEst + ' سطر مقدّر (est) — خاصو تأكيد من البلان.', nEst + ' ligne(s) estimée(s) — à confirmer sur plan.');
 
+  // مبادئ المتري: كل سطر مبرَّر، والخصم والارتفاعات منطقية
+  { const miss = [], estNo = [];
+    arts.forEach(a=>{
+      let g = 0, dd = 0, hi = false;
+      a.lines.forEach(ln=>{
+        if(ln.bad || ln.info) return;
+        if(!ln.src && !ln.obs && !ln.ref && !miss.includes(a.no)) miss.push(a.no);
+        if(ln.est && !ln.src && !ln.obs && !estNo.includes(a.no)) estNo.push(a.no);
+        if(ln.partial != null){ if(ln.neg) dd += Math.abs(ln.partial); else g += ln.partial; }
+        if(a.cat === 'maconnerie' && ln.h !== null && ln.h > 5.5) hi = true;
+      });
+      if(a.cat === 'maconnerie' && a.u === 'M2'){
+        if(g > 15 && dd === 0) warn('المادة ' + a.no + ' (maçonnerie): ما كاين حتى خصم للفتحات (أبواب/شبابيك) — راجع.', "Article " + a.no + " (maçonnerie) : aucune déduction d'ouvertures — à vérifier.");
+        else if(g > 0 && dd > 0.4 * g) warn('المادة ' + a.no + ': الخصم ' + fmtNum(dd) + ' م² كيفوت 40% من المساحة الخام ' + fmtNum(g) + ' — راجع الفتحات.', 'Article ' + a.no + ' : déductions ' + fmtNum(dd) + ' m² > 40 % de la surface brute ' + fmtNum(g) + ' m² — à vérifier.');
+        if(hi) warn('المادة ' + a.no + ': كاين ارتفاع حيط > 5.5 م — واش HSP صحيح؟', 'Article ' + a.no + " : hauteur de mur > 5,5 m — vérifier la HSP.");
+      }
+    });
+    if(miss.length) warn('سطور بلا مصدر ولا تبرير (src) فالمواد: ' + miss.slice(0, 8).join(' ، ') + ' — المتري خاصو يكون مبرَّر من البلان.', 'Lignes sans source ni justification (src) — articles : ' + miss.slice(0, 8).join(', ') + ' — tout métré doit être justifié sur plan.');
+    if(estNo.length) warn('سطور مقدّرة بلا تفسير فالمواد: ' + estNo.slice(0, 8).join(' ، ') + ' — بين علاش وشنو خاص يتأكد.', 'Lignes estimées sans explication — articles : ' + estNo.slice(0, 8).join(', ') + ' — préciser la raison et ce qu\'il faut vérifier.');
+  }
+
   const hasPrices = arts.some(a=> a.pu);
   let ht = 0;
   lots.forEach(l=>{ l.amount = _bqR2(l.articles.reduce((s, a)=> s + a.amount, 0)); ht += l.amount; });
@@ -2705,6 +2726,19 @@ function computeBordereau(data){
   if(Sb && cat.maconnerie > 0){
     const r = cat.maconnerie / Sb, ok = r >= 0.8 && r <= 4;
     ctl.push({ ok: ok, ar: 'maçonnerie/م² مبني = ' + fmtNum(r) + ' م²/م² (المعتاد ≈ 1.5–2.5)' + (ok ? '' : ' ⚠️ خاصها مراجعة'), fr: 'Maçonnerie / m² bâti = ' + fmtNum(r) + ' m²/m² (usuel ≈ 1,5–2,5)' + (ok ? '' : ' — à vérifier') });
+  }
+  (Array.isArray(data.controles) ? data.controles : []).forEach(cx=>{
+    if(!cx || typeof cx !== 'object') return;
+    const pv = (Array.isArray(cx.parts) ? cx.parts : []).map(x=>{ const r = _bqEval(x); return r ? r.val : null; });
+    const tv = (()=>{ const r = _bqEval(cx.total); return r ? r.val : null; })();
+    if(!pv.length || pv.some(v=> v === null) || tv === null) return;
+    const sum = pv.reduce((a, b)=> a + b, 0), diff = sum - tv, ok = Math.abs(diff) <= Math.max(0.03, Math.abs(tv) * 0.002), nm = String(cx.d || 'cotes').slice(0, 60);
+    const chain = pv.map(v=> fmtNum(v)).join(' + ') + ' = ' + fmtNum(sum) + ' (cote écrite ' + fmtNum(tv) + ')';
+    ctl.push({ ok: ok, ar: 'مراقبة cotes «' + nm + '»: ' + chain + (ok ? '' : ' ⚠️ فارق ' + fmtNum(diff) + ' — البلان ما تقراش مزيان'), fr: 'Contrôle cotes « ' + nm + ' » : ' + chain + (ok ? '' : ' — écart ' + fmtNum(diff) + ' : relecture nécessaire') });
+  });
+  if(cat.beton > 0 && cat.coffrage > 0){
+    const r = cat.coffrage / cat.beton, ok = r >= 3 && r <= 25;
+    ctl.push({ ok: ok, ar: 'كوفراج/بيتون = ' + fmtNum(r) + ' م²/م³ (المعتاد ≈ 6–14)' + (ok ? '' : ' ⚠️ خاصها مراجعة'), fr: 'Coffrage / béton = ' + fmtNum(r) + ' m²/m³ (usuel ≈ 6–14)' + (ok ? '' : ' — à vérifier') });
   }
   ctl.forEach(c=>{ if(!c.ok) warn(c.ar, c.fr); });
 
@@ -2953,6 +2987,57 @@ const BQ_STATUS_RX = /(حالة|وضعية|تأخر|تاخر|غرامة|ميزا
 const BQ_OFFTOPIC_RX = /(سلف|الأجرة|أجرة|مورد|فاتور|عميل|سيولة|مصروف|مصاريف|رصيد|موعد|rendez)/;
 function _isAgentQ(q){ q = String(q || ''); return /^\s*(يا\s+)?(ال)?(عليو[ةهاى]?|وكيل)(?![\u0621-\u064A])/.test(q) || /^\s*(agent|alioua|aliwa)\b/i.test(q); }
 function _bqHasBlock(m){ return !!(m && m.role !== 'user' && typeof m.text === 'string' && m.text.indexOf('```bordereau') >= 0); }
+
+/* مقاطع مكبّرة من البلان (zoom) باش المتري يقرا الأرقام الصغيرة بدقة: صور وصفحات PDF، كتتحسب غير فوضع المتري */
+const _bqTileCache = {};
+async function _bqZoomTiles(m){
+  const atts = (m && m.images && m.images.length) ? m.images : ((m && m.image) ? [m.image] : []);
+  const loadImg = src => new Promise((res, rej)=>{ const im = new Image(); im.onload = ()=> res(im); im.onerror = ()=> rej(new Error('img')); im.src = src; });
+  const cut = (im, label)=>{
+    const W = im.naturalWidth || im.width, Hh = im.naturalHeight || im.height, out = [];
+    if(Math.max(W, Hh) < 700) return out;
+    const cols = (W >= Hh * 1.2) ? 3 : 2, rows = (Hh >= W * 1.2) ? 3 : 2, ov = 0.12, tw = W / cols, th = Hh / rows;
+    for(let r = 0; r < rows; r++) for(let c = 0; c < cols; c++){
+      const x0 = Math.max(0, Math.round(c * tw - tw * ov)), y0 = Math.max(0, Math.round(r * th - th * ov));
+      const x1 = Math.min(W, Math.round((c + 1) * tw + tw * ov)), y1 = Math.min(Hh, Math.round((r + 1) * th + th * ov));
+      const sw = x1 - x0, sh = y1 - y0, k = Math.min(2.5, 1600 / Math.max(sw, sh));
+      const cv = document.createElement('canvas'); cv.width = Math.round(sw * k); cv.height = Math.round(sh * k);
+      const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.imageSmoothingQuality = 'high';
+      cx.drawImage(im, x0, y0, sw, sh, 0, 0, cv.width, cv.height);
+      out.push({ label: '[' + label + ' — مقطع ' + (r * cols + c + 1) + '/' + (rows * cols) + ' (صف ' + (r + 1) + '، عمود ' + (c + 1) + ')]', data: cv.toDataURL('image/jpeg', 0.88).split(',')[1] });
+    }
+    return out;
+  };
+  const all = []; let pages = 0;
+  for(const a of atts){
+    if(!a || !a.data || pages >= 3 || all.length >= 14) break;
+    const key = _bqSig(a);
+    if(!_bqTileCache[key]){
+      let tiles = [], pg = 0;
+      try{
+        if(isPdfAtt(a)){
+          const lib = await _loadPdfJs(), bin = atob(a.data), bytes = new Uint8Array(bin.length);
+          for(let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const pdf = await lib.getDocument({ data: bytes }).promise, n = Math.min(pdf.numPages, 2);
+          for(let p = 1; p <= n; p++){
+            const page = await pdf.getPage(p), v0 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: Math.min(4, 3200 / Math.max(v0.width, v0.height)) });
+            const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+            const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+            await page.render({ canvasContext: ctx, viewport: vp }).promise;
+            const im = await loadImg(c.toDataURL('image/jpeg', 0.9));
+            tiles = tiles.concat(cut(im, (a.name || 'PDF') + ' ص' + p)); pg++;
+          }
+        }else if(/^image\//i.test(a.mime || '')){
+          tiles = cut(await loadImg('data:' + a.mime + ';base64,' + a.data), a.name || 'صورة'); pg = 1;
+        }
+      }catch(e){ tiles = []; pg = 0; }
+      _bqTileCache[key] = { tiles: tiles, pg: pg };
+    }
+    const hit = _bqTileCache[key]; pages += Math.max(1, hit.pg);
+    hit.tiles.forEach(t=>{ if(all.length < 14) all.push(t); });
+  }
+  return all;
+}
 function _bqLastUserText(msgs){ const u = (msgs || []).slice().reverse().find(m=> m && m.role === 'user' && String(m.text || '').trim()); return u ? String(u.text) : ''; }
 // آخر جدول متري حسبو التطبيق كيتزاد للبرومت: أسئلة المتابعة كتتجاوب من الأرقام الدقيقة
 function _bqContext(msgs){
@@ -3041,6 +3126,7 @@ function bqOpenInfoPanel(R){
 /* ---------- العرض فالدردشة (مدمج، كل لوط وكل مادة كتتفتح) ---------- */
 function bqLineObs(ln){
   const o = [];
+  if(ln.src) o.push('Source : ' + ln.src);
   if(ln.obs) o.push(ln.obs);
   if(ln.q !== null) o.push('Qté = ' + fmtNum(ln.q));
   if(ln.ref) o.push('Art. ' + ln.ref + ' (' + fmtNum(ln.refVal) + ')' + (ln.k !== null ? ' × ' + fmtNum(ln.k) : ''));
@@ -3434,17 +3520,39 @@ const BQ_RULE_RAW = `
 6. **مراجعة قبل الإرسال (ratios)**: بيتون ≈ 0.20–0.40 م³ لكل م² مبني فـ villa R+1، حديد ≈ 80–130 كلغ/م³، maçonnerie ≈ 1.5–2.5 م² لكل م² مبني. إلا خرج رقم بعيد أعد قراءة القياسات.
 7. ما تخترعش أرقام أو أثمنة.
 
+## 4 مكرر) مبادئ المتري الإلزامية (التفصيل + الدقة + التبرير)
+1. **كل سطر خاصو تبرير** فحقل "src" (إلزامي): الصفحة + المحور/الغرفة/الطابق + الـcote اللي خديتي منها الرقم. مثال: "Plan RDC p.2 — axes B–C / 2–3, cotes 4,50 + 3,20". السطر بلا src التطبيق كيعلّمو غير مبرَّر. السطور المقدّرة (est:true) خاصها فـ obs شنو خاص يتأكد منو.
+2. **التفصيل**: سطر لكل غرفة/محور/طابق/عنصر (L × l × h ولا n × ...). ممنوع الرقم الإجمالي المختصر. d كيحدد بالضبط فين: "Mur axe B, entre axes 1–3, RDC".
+3. **الدقة**: ما تدورش القياسات، خد الـcote المكتوبة كما هي (بالمتر)، والعد بأعداد صحيحة، ولا تعتمد على القياس بالعين. الكمية المباشرة q ممنوعة إلا مبررة فـ src (جدول ولا حساب خارجي).
+4. **الاتفاقية**: طبق اتفاقية الـCCTP أو الذاكرة إلا كانت. وإلا ما كاينش، الافتراضي (كتبو فـ hyp): maçonnerie: كل الفتحات كتتخصم؛ enduit/peinture: الفتحات < 1 م² ما كتتخصمش و≥ 1 م² كتتخصم؛ الجدران صافية بين الدالات والجوائز. ما تحسبش بيتون التقاطعات (poteau/poutre/dalle) جوج مرات.
+5. **البيتون** (م³): semelles لكل محور (L × l × h)، poteaux (n × a × b × h الصافية)، poutres بين أوجه الـpoteaux، dalles = (المساحة الصافية − الفتحات والأدراج) × السمك مع nervures/hourdis إلا كانو. **coffrage** م² من الأوجه اللي فعلاً محتاجة للكوفراج.
+6. **ترتيب اللوطات** حسب ترتيب التنفيذ (غير اللي طلب المستخدم): Terrassement، Fondations/béton de propreté، Béton armé (élévation)، Maçonnerie، Enduits، Revêtements، Menuiserie، Plomberie/Électricité، Peinture، Étanchéité.
+7. **hyp = relevé مبرَّر**: كل مرجع استعملتي: الصفحات، الـéchelle، HSP (من أي coupe)، سمك الجدران والدالات، الاتفاقية المطبقة. خاصو يكفي باش المراجع يعاود الحساب بلا ما يشوف البلان.
+8. **مراجعة ذاتية قبل الإرسال**: (أ) واش نسيتي عناصر فنفس اللوط (linteaux، acrotères، seuils، appuis، escalier، regards)؟ (ب) عدد الفتحات = جدول menuiserie؟ (ج) مجموع مساحات الغرف ≈ المساحة المبنية؟ (د) النسب المعتادة (التطبيق كيتحقق ويعلّم ⚠️). أي نقطة ما قدرتيش تتأكد منها قولها فآخر الجواب فسطر واحد، ما تخبيهاش.
+
+## 4 ثالثاً) طريقة قراءة البلان (إلزامية، بنفس خطوات المهندس)
+1. **التكبير**: مع كل بلان كيجيك مقاطع مكبّرة (zoom). الأرقام الصغيرة (cotes) قراها من المقاطع، ماشي من الصورة الكاملة. المقاطع كتتداخل شوية: ما تحسبش الجزء المتداخل جوج مرات.
+2. **جدار بجدار**: سجّل لكل جدار سلسلة cotes ديالو (القطع الصلبة + الفتحات) فكتلة controles: "parts" (الأجزاء) و"total" (الرقم المكتوب فالبلان). مجموع الأجزاء خاصو يساوي الإجمالي (± 0,03). التطبيق كيتحقق وكيعرض ✅ ولا ⚠️. إلا طلع فارق، أعد قراءة المقطع قبل ما تحسب.
+3. **الاتفاقية**: حدد من فين كتبدا كل سلسلة (الوجه الخارجي، المحور، الوجه الداخلي) واختبرها بالجمع (مثلاً: سلسلة الجدار = الإجمالي الداخلي + سمك الجدران). ما تخلطش cote الداخل بالخارج، وكتب الاتفاقية فـ hyp.
+4. **خطوط القياس المائلة** = أطوال حقيقية على الميل. الجدار المائل كتاخد طولو الحقيقي (ولا √(Δx² + Δy²) من cotes الأخرى).
+5. **الفتحة ≠ مقاس النجارة**: الخصم من الحيط كيتبع الفتحة المكتوبة فالبلان. إلا المستخدم عطى رقم مخالف (مثلاً PF 2,50 والبلان 2,70) ما تتبعوش بصمت: اعتمد الفتحة، وبين الفرق بالمتر المربع فالأخير.
+6. **double cloison**: مادتين (parement ext / int)، كل وحدة بأطوالها على وجهها (الخارجي على الوجه الخارجي والداخلي على الوجه الداخلي)، والفتحات كتتخصم من الجوج. السمك كيتاخد من البلان.
+7. **الناقص**: إلا ما كاينش cote (ارتفاع نافذة، باب...) استعمل قيمة مؤقتة بـ est:true وكتب فـ obs «غير معطاة — مؤقتة»، وسول فالأخير سؤال واحد كيجمع كل القيم الناقصة. ما تقيسش بالعين وما توقفش الحساب.
+8. **اللي ما كاينش عليه cote ما تحسبوش**: عدّدو فالأخير («ما حسبتش: ...») مع السبب.
+9. **شكل الأسطر الأخيرة**: (أ) اتفاقية القراءة اللي تحققتي منها فسطر، (ب) À confirmer: القيم المؤقتة + السؤال الواحد، (ج) ما حسبتش. أقصى 5 أسطر، وهاد الاستثناء كيغلب على حد الأسطر لوحدو.
+
 ## 5) صيغة الكتلة (JSON صحيح 100%: بلا تعليقات ولا فواصل زايدة، الأرقام أرقام بالمتر، النصوص بالفرنسية التقنية)
 §§§bordereau
 {"projet":"Villa R+1 — M. X","client":"","adresse":"","date":"YYYY-MM-DD","hyp":["HSP 3,00 m (coupe A-A)"],"params":{"surface_batie":270},
+"controles":[{"d":"Largeur intérieure RDC","parts":[4.48,0.10,1.60,0.10,5.81],"total":12.10,"src":"Plan RDC p.2, ligne de cotes du bas"}],
 "lots":[{"code":"05","titre":"Maçonnerie","articles":[
  {"n":"5.1","d":"Maçonnerie en briques creuses de 20 cm — murs extérieurs RDC","u":"M2","cat":"maconnerie","lignes":[
-  {"d":"Façade nord","L":14.2,"h":3.0},
-  {"d":"À déduire : porte d'entrée","L":1.1,"h":2.2,"neg":true},
-  {"d":"À déduire : fenêtres F1","n":4,"L":1.2,"h":1.2,"neg":true}]}]}]}
+  {"d":"Façade nord, RDC, axes A–D","L":14.2,"h":3.0,"src":"Plan RDC p.2, cote façade nord 14,20; h = HSP 3,00 (coupe A-A)"},
+  {"d":"À déduire : porte d'entrée","L":1.1,"h":2.2,"neg":true,"src":"Tableau menuiseries p.5, repère P1"},
+  {"d":"À déduire : fenêtres F1","n":4,"L":1.2,"h":1.2,"neg":true,"src":"Tableau menuiseries p.5, repère F1 (4 u)"}]}]}]}
 §§§
 - **Article**: n (نص "لوط.رقم")، d (désignation كاملة)، u (M3 | M2 | ML | U | ENS | FF | KG | T | L)، cat (اختياري: beton | proprete | coffrage | acier | maconnerie | enduit | terrassement | carrelage | peinture | etancheite | menuiserie | autre)، obs، pu (غير إلا عطاك المستخدم الثمن)، mat (غير إلا طلبو)، lignes.
-- **Ligne**: d، n (عدد المتشابهين، الافتراضي 1)، L، l، h (h = hauteur ولا épaisseur)، q (كمية مباشرة)، k (معامل)، ref (رقم مادة أخرى: الكمية = مجموعها × k)، neg:true (خصم)، est:true (مقدّر)، obs.
+- **Ligne**: d، src (إلزامي: مصدر الأرقام فالبلان)، n (عدد المتشابهين، الافتراضي 1)، L، l، h (h = hauteur ولا épaisseur)، q (كمية مباشرة)، k (معامل)، ref (رقم مادة أخرى: الكمية = مجموعها × k)، neg:true (خصم)، est:true (مقدّر)، obs.
 - الأبعاد تقدر تكتبها كتعبير بسيط "4.50+3.20" ولا "2*(0.30+0.30)" والتطبيق هو اللي كيحسبو. عدد الأبعاد يوافق الوحدة: M3 = 3 (L,l,h)، M2 = 2، ML = 1، U/ENS/FF = n أو q.
 - الحديد (إلا طلبو المستخدم): من plan de ferraillage إلا كان؛ وإلا ratio بـ ref وk وest:true (كلغ/م³): semelle isolée 70، semelle filante 60، longrine 110، poteau 160، poutre 130، chaînage 120، voile 90، dalle pleine 100، escalier 110 (تقديرية، والـBET هو المرجع). بيتون 350 كلغ/م³، بيتون النظافة 150 كلغ/م³. mat (غير إلا طلبو): "mat":[{"m":"Ciment","u":"kg","c":350},{"m":"Sable","u":"m³","c":0.4},{"m":"Gravier","u":"m³","c":0.8}] (المعامل لكل وحدة).
 - **مشروع كبير**: ولّد اللوطات فعدة رسائل، وبدا من الرسالة الثانية زيد "suite":true فالكتلة باش التطبيق يجمعهم. إلا الجواب تقطع وقال «كمّل»: ولّد غير اللوطات الناقصة بـ "suite":true.
@@ -6973,7 +7081,8 @@ async function callGemini(key, msgs){
   const _gAttIdx = _lastAttachmentIndex(msgs, _gN);
   const _gSlice = msgs.slice(-_gN), _gFiles = _fileCtx(_gSlice, 200000, 120000);   // نص ملفات Excel/Word/... كيتصيفط كنص عادي
   let _lastBq = -1, _lastGt = -1; if(_mt) _gSlice.forEach((m, k)=>{ if(_bqHasBlock(m)) _lastBq = k; }); if(_gt) _gSlice.forEach((m, k)=>{ if(_gtHasBlock(m)) _lastGt = k; });
-  let _inlineB64 = 0;
+  let _inlineB64 = 0, _tilesParts = null;
+  if(_mt && _gAttIdx >= 0 && msgs[_gAttIdx]){ try{ const _tl = await _bqZoomTiles(msgs[_gAttIdx]); if(_tl.length){ _tilesParts = [{text: '[مقاطع مكبّرة من نفس البلان (' + _tl.length + ' مقطع) باش تقرا الأرقام الصغيرة بدقة؛ المقاطع كتتداخل شوية: ما تحسبش الجزء المتداخل جوج مرات]'}]; _tl.forEach(t=>{ _tilesParts.push({text: t.label}); _tilesParts.push({inlineData: {mimeType: 'image/jpeg', data: t.data}}); _inlineB64 += t.data.length; }); } }catch(e){ _tilesParts = null; } }
   const contents = _gSlice.map((m, k)=>{
     const parts = [];
     let _mtext = m.text || '';
@@ -6991,6 +7100,7 @@ async function callGemini(key, msgs){
         _ims.forEach(img=>{ _inlineB64 += String(img.data || '').length; parts.push({inlineData:{mimeType: img.mime, data: img.data}}); });
       }
     }
+    if(_tilesParts && (_gBase + k) === _gAttIdx) _tilesParts.forEach(p=> parts.push(p));
     if(parts.length === 0) parts.push({text:''});
     return { role: m.role === 'user' ? 'user' : 'model', parts };
   });
@@ -15305,7 +15415,7 @@ function buildShareBtn(blob){
 
 /* ---------- بدء التشغيل ---------- */
 // بصمة النسخة: باش تعرف شمن نسخة محملة فالتطبيق
-try{ const _v = document.createElement('div'); _v.textContent = 'نسخة 02-12-2026 (متري + جدولة)'; _v.style.cssText = 'position:fixed; left:8px; bottom:4px; font-size:10px; opacity:.5; color:#999; z-index:99998; pointer-events:none;'; document.body.appendChild(_v); }catch(e){}
+try{ const _v = document.createElement('div'); _v.textContent = 'نسخة 03-12-2026 (حسابات الموظفين الآمنة)'; _v.style.cssText = 'position:fixed; left:8px; bottom:4px; font-size:10px; opacity:.5; color:#999; z-index:99998; pointer-events:none;'; document.body.appendChild(_v); }catch(e){}
 
 if('serviceWorker' in navigator){
   window.addEventListener('load', ()=>{
@@ -15313,7 +15423,7 @@ if('serviceWorker' in navigator){
   });
   // تنظيف لمرة واحدة: يمسح النسخ القديمة المخزّنة ثم يعيد التحميل
   try{
-    const BUILD='plan-2026-12-02a';
+    const BUILD='emp-2026-12-03a';
     if(LS.getItem('alioua_build') !== BUILD){
       LS.setItem('alioua_build', BUILD);
       Promise.all([
@@ -15605,37 +15715,46 @@ const SITE_AGENT = (function(){
   const plain = t => String(t).replace(/<[^>]+>/g, '');
   const say = text => { try{ messages.push({role: 'model', text: ('🧠 عليوة:\n' + String(text)).slice(0, 3500), time: Date.now()}); saveHistory(); renderMessages(); }catch(e){ console.error('وكيل الأوراش:', e); } };
 
+  const TD0 = p => (+(p.terms || {}).days || 0) + (+(p.terms || {}).extraDays || 0);
   function analyse(){
     const ctx = _projCtx(), today = todayStr();
     return loadProjects().map(p=>{
       const f = projectFinancials(p, ctx), al = [], add = (lvl, t)=> al.push({lvl, t});
-      const prog = (p.progressPct === 0 || p.progressPct) ? +p.progressPct : null;
+      const manualProg = (p.progressPct === 0 || p.progressPct) ? +p.progressPct : null, st0 = itemStats(p), byItems = !!(st0.n && st0.cov > 0.999 && st0.wavg !== null);
+      const prog = byItems ? st0.wavg : manualProg;
       const ws = ctx.workers.filter(w=> w.projectId === p.id);
       const dts = ctx.att.filter(a=> a.date && ws.some(w=> w.id === a.workerId)).map(a=> a.date).sort();
       const last = dts.length ? dts[dts.length - 1] : null;
-      const idle = last ? Math.floor((Date.parse(today) - Date.parse(last)) / 864e5) : null;
+      const idle = last ? (()=>{ let n = 0; for(let t = Date.parse(last) + 864e5; t <= Date.parse(today); t += 864e5){ if(new Date(t).getUTCDay() !== 0) n++; } return n; })() : null;
       const spend = f.budgetPct !== null ? f.budgetPct : (f.contract.ht ? f.totalExpense / f.contract.ht * 100 : null);
       if(f.budgetPct !== null && f.budgetPct >= 80) add(f.budgetPct >= 100 ? 2 : 1, 'المصاريف وصلات ' + pc(f.budgetPct) + ' من الميزانية');
       if(f.margin !== null && (f.margin < 0 || f.marginPct < 10)) add(f.margin < 0 ? 2 : 1, f.margin < 0 ? 'المصاريف فاتو ثمن الصفقة (HT)' : 'الهامش ضعيف: ' + pc(f.marginPct));
       if(prog !== null && spend !== null && spend - prog > 15) add(spend - prog > 30 ? 2 : 1, 'المصروف ' + pc(spend) + ' والإنجاز ' + pc(prog) + ' فقط');
       if(prog !== null && f.billedPct !== null && prog - f.billedPct > 15) add(1, 'الإنجاز ' + pc(prog) + ' والفوترة ' + pc(f.billedPct) + ': كاين شغل ما تفوترش');
       if(ws.length && last === null) add(1, 'عندو ' + L(ws.length) + ' أجراء وما تسجل حتى حضور');
-      else if(ws.length && idle > 3) add(1, 'آخر حضور تسجل من ' + L(idle) + ' أيام');
+      else if(ws.length && idle > 3) add(1, 'آخر حضور تسجل من ' + L(idle) + ' أيام عمل (بلا الآحاد)');
       f.billing.sched.filter(r=> r.overdue).forEach(r=> add(2, 'دفعة مستحقة وما تغطاتش: ' + escapeHtml(r.label || r.due)));
       if((p.contractFiles || []).length && !dgOf(p)) add(1, 'عليوة ما حفظش ذاكرة العقد (الأشغال والبنود): دوز «يونس يقرا العقد»');
-      const T = p.terms || {};
-      if(T.start && T.days > 0){
+      const T = p.terms || {}, TD = (+T.days || 0) + (+T.extraDays || 0);
+      if(T.start && TD > 0){
         const el = Math.floor((Date.parse(today) - Date.parse(T.start)) / 864e5);
-        const capAmt = (T.capPct && +p.contractAmount) ? +p.contractAmount * T.capPct / 100 : null;
+        const capBase = _projTtc(p) || +p.contractAmount, capAmt = (T.capPct && capBase) ? capBase * T.capPct / 100 : null;
         const pen = d => { if(!T.penaltyPerDay || d <= 0) return ''; let v = d * T.penaltyPerDay; if(capAmt) v = Math.min(v, capAmt); return ' — الغرامة ≈ ' + money(v) + ' درهم'; };
-        if(el > T.days) add(2, 'الأجل ديال العقد فات بـ ' + L(el - T.days) + ' أيام' + pen(el - T.days));
+        if(el > TD) add(2, 'الأجل ديال العقد فات بـ ' + L(el - TD) + ' أيام' + pen(el - TD));
         else if(el >= 0){
-          if(prog !== null && prog > 0){ const late = Math.ceil(el / (prog / 100) - T.days); if(late > 0) add(late > 15 ? 2 : 1, 'بهاد الوتيرة غادي تتأخر ≈ ' + L(late) + ' أيام' + pen(late)); }
-          const left = T.days - el; if(left <= 14 && (prog === null || prog < 90)) add(1, 'بقاو ' + L(left) + ' أيام فقط على الأجل');
+          if(prog !== null && prog >= 10 && el >= 14){ const late = Math.ceil(el / (prog / 100) - TD); if(late > 0) add(late > 15 ? 2 : 1, 'بهاد الوتيرة غادي تتأخر ≈ ' + L(late) + ' أيام' + pen(late)); }
+          const left = TD - el; if(left <= 14 && (prog === null || prog < 90)) add(1, 'بقاو ' + L(left) + ' أيام فقط على الأجل');
         }
       }
-      { const st = itemStats(p); if(prog !== null && st.n && st.got >= Math.ceil(st.n / 2) && Math.abs(st.avg - prog) > 20) add(1, 'نسبة الإنجاز الإجمالية (' + pc(prog) + ') ما كتوافقش معدل البنود (' + pc(st.avg) + '): راجع الأرقام'); }
-      return {p, f, prog, idle, spend, al};
+      { const st = itemStats(p); if(prog !== null && st.n && st.got >= Math.ceil(st.n / 2) && Math.abs(st.avg - prog) > 20 && !byItems) add(1, 'نسبة الإنجاز الإجمالية (' + pc(prog) + ') ما كتوافقش معدل البنود (' + pc(st.avg) + '): راجع الأرقام'); }
+      { const newest = Math.max(0, ...Object.values(p.itemProgress || {}).map(e=> +(e && e.at) || 0)), stamp0 = byItems ? newest : (p.progressAt || 0), pAge = stamp0 ? Math.floor((Date.now() - stamp0) / 864e5) : null;
+        if(st0.n && !byItems) add(1, 'بنود ما تحدّدش إنجازها (' + L(st0.n - st0.got) + ' من ' + L(st0.n) + '): الإنجاز الإجمالي ما محسوبش من البنود');
+        if(byItems && st0.n > 1 && !hasWeights(p)) add(1, 'أوزان البنود ما محدداش: الإنجاز الإجمالي تقريبي');
+        if(prog === null) add(1, 'نسبة الإنجاز ما مدخلاش: بلاها عليوة ما كيقدرش يراقب التأخر والفوترة');
+        else if(pAge === null) add(1, 'ما معروفش تاريخ آخر تحيين لنسبة الإنجاز (' + pc(prog) + '): حيّنها باش تبقى التنبيهات صحيحة');
+        else if(pAge > 10) add(1, 'نسبة الإنجاز ما تحدّثاتش من ' + L(pAge) + ' يوم: التنبيهات المبنية عليها يمكن تكون قديمة');
+        if((p.contractFiles || []).length && !(TD > 0)) add(1, 'مدة العقد ما مسجلاش: عليوة ما كيراقبش الأجل ولا الغرامة'); }
+      return {p, f, prog, idle, spend, al, byItems};
     });
   }
 
@@ -15643,11 +15762,20 @@ const SITE_AGENT = (function(){
     const R = x => (x === null || x === undefined) ? null : Math.round(+x);
     return rows.map(r=> ({name: r.p.name, contractHT: R(r.f.contract.ht), budget: R(r.f.budget.amount), spent: R(r.f.totalExpense),
       spentPctOfBudget: R(r.f.budgetPct), billedPct: R(r.f.billedPct), progressPct: R(r.prog), daysSinceAttendance: r.idle,
-      workers: r.f.workerCount, contract: dgOf(r.p).slice(0, 900), workItemsProgress: itemsDigest(r.p, 1200), deadlineDays: (r.p.terms || {}).days || null, penaltyPerDay: (r.p.terms || {}).penaltyPerDay || null, alerts: r.al.map(a=> a.t.replace(/<[^>]+>/g, ''))}));
+      workers: r.f.workerCount, contract: dgOf(r.p).slice(0, 1800), contractMemoryChars: dgOf(r.p).length, workItemsProgress: itemsDigest(r.p, 1200), deadlineDays: (r.p.terms || {}).days || null, penaltyPerDay: (r.p.terms || {}).penaltyPerDay || null, alerts: r.al.map(a=> a.t.replace(/<[^>]+>/g, ''))}));
   }
   const mkPrompt = d => 'نتا مدير عمليات خبير فالبناء (BTP) كتخدم مع المدير العام. هادي أرقام الأوراش، الكود هو اللي حسبها: ما تعاود تحسبها وما تخترع أرقام.\n'
     + JSON.stringify(d) + '\n\nلكل ورش فيه مشكل حقيقي جاوب بهاد الصيغة: **المشكل** ← **السبب المحتمل** ← **الحل المقترح** ← **الأثر المالي التقريبي** (غير بأرقام معطاة). الأوراش اللي ما فيهاش مشكل قولها فسطر واحد. إلا نقص معطى مهم (مثلا نسبة الإنجاز) سول عليه فآخر الجواب. ما تكتب LaTeX. أقل من 300 كلمة. غير اقتراحات والقرار للمدير. حقل workItemsProgress هو إنجاز كل بند من الأشغال المتعاقد عليها كيف صرح بيه المدير: استعملو للمقارنة بين المتعاقد والمنجز وبين البنود والمدة، وبند «ما تحددش» ما تفترضش فيه حتى نسبة. حقل contract فكل ورش هو ملخص العقد الموثق من المدير: هو المرجع، قارن دايما بيه (الأشغال المتعاقد عليها، البنود، الغرامات) وما تناقضوش ولا تقترح شغل خارج العقد بلا ما تنبّه. إلا الحاجة ما مذكورة فيه ولا contract خاوي قول ذلك صراحة وما تخمنش.';
 
+  const numGuard = (text, d) => { try{
+    const nz = x => String(x).replace(/[\u0660-\u0669]/g, c=> c.charCodeAt(0) - 1632).replace(/(\d)[\s,\u066C\u00A0](?=\d{3}\b)/g, '$1');
+    const ok = new Set((nz(JSON.stringify(d)).match(/\d+(?:\.\d+)?/g) || []).map(x=> String(parseFloat(x)))), t = nz(text), found = new Set();
+    (t.match(/\d+(?:\.\d+)?/g) || []).forEach(x=>{ if(x.replace(/\..*/, '').length >= 3) found.add(String(parseFloat(x))); });
+    (t.match(/\d+(?:\.\d+)?(?=\s*%)/g) || []).forEach(x=> found.add(String(parseFloat(x))));
+    const bad = [...found].filter(x=> !ok.has(x) && !/^20\d\d$/.test(x));
+    return bad.length ? '\n\n⚠️ تحقق: هاد الأرقام ما لقيتهاش فمعطيات التطبيق (الذكاء الاصطناعي ذكرها بوحدو): ' + bad.slice(0, 8).join(' ، ') : '';
+  }catch(e){ return ''; } };
+  async function askChecked(d){ const t = await askAI(mkPrompt(d)); return t + numGuard(t, d); }
   async function askAI(prompt){
     const chain = buildProviderChain(false);
     if(!chain.length) throw new Error('NOKEY');
@@ -15680,7 +15808,7 @@ const SITE_AGENT = (function(){
   async function addPhotos(pid, files, host){
     host.textContent = '⏳ كنصغّر ونحفظ الصور...';
     try{
-      for(const f of Array.from(files).slice(0, 8)) await PH.put({id: 'ph' + Date.now() + Math.random().toString(36).slice(2, 6), projectId: pid, ts: Date.now(), data: await compress(f)});
+      for(const f of Array.from(files).slice(0, 8)) await PH.put({id: 'ph' + Date.now() + Math.random().toString(36).slice(2, 6), projectId: pid, ts: Date.now(), taken: f.lastModified || null, data: await compress(f)});
       const mine = (await PH.all()).filter(x=> x.projectId === pid).sort((a, b)=> b.ts - a.ts);
       for(const old of mine.slice(12)) await PH.del(old.id);   // نبقاو غير على آخر 12 صورة فكل مشروع
       await showThumbs(pid, host);
@@ -15691,18 +15819,37 @@ const SITE_AGENT = (function(){
     if(currentRole !== 'admin' || busy) return;
     busy = true;
     try{
-      const ph = (await PH.all()).filter(x=> x.projectId === pid).sort((a, b)=> b.ts - a.ts).slice(0, 3);
+      const p = loadProjects().find(x=> x.id === pid), its = p ? scopeItems(p) : [];
+      const ph = (await PH.all()).filter(x=> x.projectId === pid).sort((a, b)=> b.ts - a.ts).slice(0, 4);
       if(!ph.length){ outEl.textContent = 'زيد صور أول، من بعد دوز على «حلل الصور».'; return; }
-      const row = analyse().find(r=> r.p.id === pid), dg = dgOf(row.p).slice(0, 1200), ip = itemsDigest(row.p, 700);
-      outEl.textContent = '⏳ كنشوف الصور...';
-      const prompt = 'نتا مهندس مراقب أشغال فالبناء (BTP). هادو آخر ' + ph.length + ' صور ديال الورش «' + row.p.name + '». نسبة الإنجاز اللي صرّح بها المدير: ' + (row.prog === null ? 'ما معروفاش' : Math.round(row.prog) + '%') + '. ' + (dg ? 'الأشغال المتعاقد عليها (ملخص موثق من المدير): ' + dg + ' — قارن المرحلة اللي فالصور بيها ونبّه إلا كاين شغل خارج العقد. ' + (ip ? 'إنجاز البنود كيف صرح بيه المدير: ' + ip + '. ' : '') : '') + 'جاوب بالدارجة المغربية فأقل من 150 كلمة: 1) شنو المرحلة اللي باينة فالصور؟ 2) واش كتوافق نسبة الإنجاز المصرح بها؟ (تقدير تقريبي، ماشي قياس دقيق) 3) أي ملاحظة جودة ولا سلامة باينة 4) شنو ما قدرتش تشوف. ما تخترع حتى حاجة ما باينة فالصور. ما تكتب LaTeX.';
+      if(!its.length){ outEl.textContent = 'خاص ذاكرة العقد تكون فيها بنود الأشغال باش نقارن الصور بالبنود: دوز «يونس يقرا العقد» وأكّدها أول.'; return; }
+      outEl.textContent = '⏳ كنقارن الصور مع البنود...';
+      const d8 = t => t ? new Date(t).toLocaleDateString('en-CA') : '؟';
+      const list = its.map((x, i)=> i + ' = ' + x.slice(0, 90) + ' (المسجل: ' + (itemPct(p, x) === null ? 'ما تحددش' : Math.round(itemPct(p, x)) + '%') + ')').join('\n');
+      const dates = ph.map((x, i)=> 'الصورة ' + (i + 1) + ': تصورات ' + d8(x.taken) + '، تحملات ' + d8(x.ts)).join(' | ');
+      const prompt = 'نتا مهندس مراقب أشغال فالبناء (BTP). هادو آخر ' + ph.length + ' صور ديال الورش «' + p.name + '». ' + dates + '.\nبنود العقد (لكل بند رقم):\n' + list
+        + '\n\nلكل بند جاوب: i رقمو، seen واش الشغل باين فالصور، pct تقديرك المحافظ لنسبة الإنجاز (0 إلى 100) ولا null، evidence جملة قصيرة تشرح اللي شفتي.\nقواعد: الأشغال المدفونة ولا المخفية (الأساسات، الحديد داخل الخرسانة، القنوات) ما تخمنهاش: seen=false وpct=null. ما تعطي رقم غير إلا الدليل واضح فالصورة. كون محافظ: الأحسن تنقص من ما تزيد. الصور القديمة ما تعتمدهاش على الحالة الحالية.\nجاوب بـ JSON صالح فقط (بلا شرح وبلا ```): {"items":[{"i":0,"seen":true,"pct":40,"evidence":"..."}],"notes":"ملاحظات (أشغال خارج العقد، جودة، سلامة) ولا null"}';
       const chain = buildProviderChain(true);
       if(!chain.length) throw new Error('NOKEY');
       const msg = [{role: 'user', text: prompt, images: ph.map(x=> ({mime: 'image/jpeg', data: x.data})), time: Date.now()}];
       let text = '', last = null;
       for(const c of chain){ try{ text = await c.fn(c.key, msg); break; }catch(e){ last = e; } }
       if(!text) throw last || new Error('EMPTY');
-      outEl.innerHTML = ''; renderRichBotContent(outEl, text);
+      let J = null; try{ const m = text.match(/\{[\s\S]*\}/); J = m ? JSON.parse(m[0]) : null; }catch(e){ J = null; }
+      const rows = J && Array.isArray(J.items) ? J.items.filter(o=> o && its[o.i] !== undefined) : [];
+      if(!rows.length){ outEl.innerHTML = '<div style="font-size:12px;">⚠️ ما قدرتش نرتب الاقتراحات، هادا رأي الذكاء الاصطناعي خام:</div>'; const d = document.createElement('div'); outEl.appendChild(d); renderRichBotContent(d, text); return; }
+      const old = ph.some(x=> x.taken && x.ts - x.taken > 3 * 864e5);
+      outEl.innerHTML = '<div style="font-size:12.5px; line-height:1.7;">🔎 <b>اقتراحات من الصور</b> (تقدير بالعين، ما كيعوضش المعاينة). وافق على اللي صحيح وعدّل الرقم قبل التسجيل:' + (old ? '<br>⚠️ بعض الصور مصورة من أكثر من 3 أيام قبل التحميل.' : '') + '</div>'
+        + rows.map(o=>{ const it = its[o.i], cur = itemPct(p, it), v = (o.pct === null || o.pct === undefined || !isFinite(+o.pct)) ? '' : Math.min(100, Math.max(0, Math.round(+o.pct))), down = v !== '' && cur !== null && v < cur, on = o.seen !== false && v !== '' && !down;
+          return '<label style="display:flex; align-items:flex-start; gap:6px; margin:6px 0; font-size:12.5px;"><input type="checkbox" data-sa-pk="' + o.i + '"' + (on ? ' checked' : '') + '><input type="number" min="0" max="100" inputmode="numeric" data-sa-pv="' + o.i + '" value="' + v + '" style="width:62px;">%<span dir="auto" style="flex:1;"><b>' + escapeHtml(it.slice(0, 70)) + '</b> (المسجل: ' + (cur === null ? '—' : L(Math.round(cur)) + '%') + ')' + (down ? ' ⚠️ أقل من المسجل' : '') + (o.seen === false ? ' · غير باين فالصور' : '') + '<br><i>' + escapeHtml(String(o.evidence || '').slice(0, 160)) + '</i></span></label>'; }).join('')
+        + (J.notes ? '<div style="font-size:12px; margin-top:4px;">📝 ' + escapeHtml(String(J.notes).slice(0, 300)) + '</div>' : '')
+        + '<button type="button" style="' + BTN + ' margin-top:6px;" data-sa-psave="1">✅ سجّل المحدد</button><div data-sa-pmsg style="font-size:11.5px; margin-top:4px;"></div>';
+      outEl.querySelector('[data-sa-psave]').onclick = ()=>{
+        const cur = loadProjects().find(x=> x.id === pid) || p, map = Object.assign({}, cur.itemProgress || {}); let n = 0;
+        outEl.querySelectorAll('[data-sa-pk]').forEach(cb=>{ const i = cb.dataset.saPk, inp = outEl.querySelector('[data-sa-pv="' + i + '"]'), v = parseFloat(inp && inp.value); if(cb.checked && isFinite(v)){ map[hsh(its[i])] = {pct: Math.min(100, Math.max(0, v)), at: Date.now(), src: 'photo'}; n++; } });
+        if(n) updateProject(pid, {itemProgress: map});
+        outEl.querySelector('[data-sa-pmsg]').textContent = n ? '✅ تسجلات ' + n + ' بنود. دوز «تحليل الأوراش» باش يتحدّث الإنجاز الإجمالي.' : 'ما تحدّد حتى بند.';
+      };
     }catch(e){ outEl.textContent = '⚠️ تحليل الصور ما تفتحش دابا (' + (e && e.message === 'NOKEY' ? 'خاصك مفتاح Gemini ولا Groq مفعّل' : 'حد الاستعمال ولا الإنترنت') + ').'; }
     finally{ busy = false; }
   }
@@ -15728,16 +15875,19 @@ const SITE_AGENT = (function(){
     return out.slice(0, 40);
   };
   const itemPct = (p, it) => { const e = (p.itemProgress || {})[hsh(it)]; return e && isFinite(e.pct) ? +e.pct : null; };
-  const itemStats = p => { const its = scopeItems(p), got = its.map(x=> itemPct(p, x)).filter(v=> v !== null); return {n: its.length, got: got.length, avg: got.length ? got.reduce((a, b)=> a + b, 0) / got.length : null}; };
-  const itemsLine = p => { const st = itemStats(p); return st.n ? '<div style="margin-top:4px; font-size:12px;">📊 بنود الأشغال: ' + L(st.got) + '/' + L(st.n) + ' محددين' + (st.avg !== null ? ' · المعدل البسيط ' + pc(st.avg) + ' (البنود ما عندهاش نفس الوزن)' : '') + '</div>' : ''; };
+  const itemWt = (p, it) => { const v = +((p.itemWeights || {})[hsh(it)]); return isFinite(v) && v > 0 ? v : 1; };
+  const hasWeights = p => Object.keys(p.itemWeights || {}).length > 0;
+  const itemStats = p => { const its = scopeItems(p), pr = its.map(x=> ({w: itemWt(p, x), v: itemPct(p, x)})), kn = pr.filter(o=> o.v !== null), tw = pr.reduce((a, o)=> a + o.w, 0), kw = kn.reduce((a, o)=> a + o.w, 0);
+    return {n: its.length, got: kn.length, avg: kn.length ? kn.reduce((a, o)=> a + o.v, 0) / kn.length : null, wavg: kw ? kn.reduce((a, o)=> a + o.w * o.v, 0) / kw : null, cov: tw ? kw / tw : 0}; };
+  const itemsLine = p => { const st = itemStats(p); return st.n ? '<div style="margin-top:4px; font-size:12px;">📊 بنود الأشغال: ' + L(st.got) + '/' + L(st.n) + ' محددين' + (st.wavg !== null ? ' · الإنجاز الموزون ' + pc(st.wavg) + (hasWeights(p) ? '' : ' (أوزان غير محددة: تقريبي)') : '') + '</div>' : ''; };
   const itemsDigest = (p, max) => scopeItems(p).map(x=> { const v = itemPct(p, x); return x.slice(0, 70) + ' = ' + (v === null ? 'ما تحددش' : Math.round(v) + '%'); }).join(' | ').slice(0, max);
   function openItems(pid, host){
     const p = loadProjects().find(x=> x.id === pid); if(!p) return;
     const its = scopeItems(p);
     host.innerHTML = '<div style="font-size:12.5px; line-height:1.7;">📊 <b>إنجاز البنود</b> (من ذاكرة العقد). دخل نسبة كل بند، وخلي الخانة خاوية إلا ما تحددش:</div>'
-      + its.map(x=> '<label style="display:flex; align-items:center; gap:6px; margin:4px 0; font-size:12.5px;"><input type="number" min="0" max="100" inputmode="decimal" data-sa-ik="' + hsh(x) + '" value="' + (itemPct(p, x) === null ? '' : itemPct(p, x)) + '" style="width:70px;">%<span dir="auto" style="flex:1;">' + escapeHtml(x) + '</span></label>').join('')
+      + its.map(x=> '<label style="display:flex; align-items:center; gap:6px; margin:4px 0; font-size:12.5px;"><input type="number" min="0" max="100" inputmode="decimal" data-sa-ik="' + hsh(x) + '" value="' + (itemPct(p, x) === null ? '' : itemPct(p, x)) + '" style="width:70px;">%<input type="number" min="0" step="any" inputmode="decimal" data-sa-iw="' + hsh(x) + '" value="' + (((p.itemWeights || {})[hsh(x)]) || '') + '" placeholder="وزن" title="وزن البند: نصيبه من ثمن الصفقة" style="width:62px;"><span dir="auto" style="flex:1;">' + escapeHtml(x) + '</span></label>').join('')
       + '<div data-sa-iavg style="font-size:12px; margin-top:6px;"></div>';
-    const avg = ()=>{ const cur = loadProjects().find(x=> x.id === pid) || p, st = itemStats(cur); host.querySelector('[data-sa-iavg]').innerHTML = st.avg === null ? '' : 'المعدل البسيط: ' + pc(st.avg) + ' (' + L(st.got) + '/' + L(st.n) + ' بنود). دوز «تحليل الأوراش» باش يدخل فالتحليل.'; };
+    const avg = ()=>{ const cur = loadProjects().find(x=> x.id === pid) || p, st = itemStats(cur); host.querySelector('[data-sa-iavg]').innerHTML = st.avg === null ? '' : 'الإنجاز الإجمالي الموزون: ' + pc(st.wavg) + ' (' + L(st.got) + '/' + L(st.n) + ' بنود). دوز «تحليل الأوراش» باش يدخل فالتحليل.'; };
     host.querySelectorAll('[data-sa-ik]').forEach(inp=>{
       inp.onchange = ()=>{
         const cur = loadProjects().find(x=> x.id === pid) || p, map = Object.assign({}, cur.itemProgress || {});
@@ -15746,10 +15896,12 @@ const SITE_AGENT = (function(){
         updateProject(pid, {itemProgress: map}); avg();
       };
     });
+    host.querySelectorAll('[data-sa-iw]').forEach(inp=>{ inp.onchange = ()=>{ const cur = loadProjects().find(x=> x.id === pid) || p, m = Object.assign({}, cur.itemWeights || {}), v = parseFloat(inp.value); if(isFinite(v) && v > 0) m[inp.dataset.saIw] = v; else delete m[inp.dataset.saIw]; updateProject(pid, {itemWeights: m}); avg(); }; });
     avg();
   }
   const termsBar = p => { const T = p.terms || {}, has = (p.contractFiles || []).length, dg = dgOf(p);
-    return '<div style="margin-top:8px; font-size:12px;">' + (T.days ? '📄 العقد: ' + L(T.days) + ' يوم من ' + L(T.start || '؟') + (T.penaltyPerDay ? ' · غرامة ' + money(T.penaltyPerDay) + ' درهم/يوم' : '') + (T.capPct ? ' · سقف ' + pc(T.capPct) : '') : '📄 شروط العقد (المدة والغرامات) ما مسجلاش') + '</div>'
+    return '<div style="margin-top:8px; font-size:12px;">' + (T.days ? '📄 العقد: ' + L(T.days) + (T.extraDays ? ' (+' + L(T.extraDays) + ' تمديد)' : '') + ' يوم من ' + L(T.start || '؟') + (T.penaltyPerDay ? ' · غرامة ' + money(T.penaltyPerDay) + ' درهم/يوم' : '') + (T.capPct ? ' · سقف ' + pc(T.capPct) : '') : '📄 شروط العقد (المدة والغرامات) ما مسجلاش') + '</div>'
+      + (T.days ? '<label style="display:flex; align-items:center; gap:6px; margin-top:4px; font-size:12px;">تمديد الأجل (أمر توقف / ملحق) بالأيام <input type="number" min="0" inputmode="numeric" data-sa-ext="' + p.id + '" value="' + (T.extraDays || '') + '" style="width:70px;"></label>' : '')
       + '<div style="margin-top:4px; font-size:12px;">' + (dg ? '🧾 ذاكرة العقد ✓ محفوظة (' + L(ymd((p.contractDigest || {}).at || Date.now())) + ')' : (has ? '⚠️ ذاكرة العقد خاوية: عليوة ما كيعرفش الأشغال ولا البنود. دوز «يونس يقرا العقد»' : '')) + '</div>'
       + itemsLine(p) + '<div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;">'
       + (has ? '<button type="button" style="' + BTN + '" data-sa-cr="' + p.id + '">📄 يونس يقرا العقد</button>' : '<span style="font-size:11.5px;">زيد نسخة العقد فبطاقة المشروع باش يقراها يونس.</span>')
@@ -15817,6 +15969,7 @@ const SITE_AGENT = (function(){
     finally{ busy = false; }
   }
   function bindTerms(out){
+    out.querySelectorAll('[data-sa-ext]').forEach(inp=>{ inp.onchange = ()=>{ const id = inp.dataset.saExt, p = loadProjects().find(x=> x.id === id); if(!p) return; updateProject(id, {terms: Object.assign({}, p.terms || {}, {extraDays: Math.max(0, parseInt(inp.value, 10) || 0)})}); inp.style.borderColor = '#2e7d32'; }; });
     out.querySelectorAll('[data-sa-cr]').forEach(b=>{ b.onclick = ()=> readContract(b.dataset.saCr, out.querySelector('[data-sa-cf="' + b.dataset.saCr + '"]')); });
     out.querySelectorAll('[data-sa-ip]').forEach(b=>{ b.onclick = ()=> openItems(b.dataset.saIp, out.querySelector('[data-sa-cf="' + b.dataset.saIp + '"]')); });
     out.querySelectorAll('[data-sa-de]').forEach(b=>{ b.onclick = ()=>{ const id = b.dataset.saDe, p = loadProjects().find(x=> x.id === id); if(p) digestEditor(id, out.querySelector('[data-sa-cf="' + id + '"]'), dgOf(p), '🧾 ذاكرة العقد المحفوظة. عدّل أي حاجة غالطة: '); }; });
@@ -15826,8 +15979,8 @@ const SITE_AGENT = (function(){
   function statusText(q){
     const rows = analyse(), qq = String(q || ''), named = rows.filter(r=> r.p.name && qq.includes(r.p.name)), full = named.length ? named : (rows.length === 1 ? rows : []);
     const lines = rows.map(r=> '- ' + r.p.name + ': مصاريف ' + Math.round(r.f.totalExpense) + (r.f.budgetPct !== null ? '، ' + Math.round(r.f.budgetPct) + '% من الميزانية' : '') + (r.prog !== null ? '، إنجاز ' + Math.round(r.prog) + '%' : '') + (r.al.length ? '، تنبيهات: ' + r.al.map(a=> plain(a.t)).join(' / ') : '، بلا تنبيهات')).join('\n');
-    const blocks = rows.filter(r=> dgOf(r.p)).map(r=> '[عقد ' + r.p.name + ']\n' + dgOf(r.p).slice(0, full.includes(r) ? 1800 : 450) + (full.includes(r) && itemStats(r.p).got ? '\n[إنجاز البنود كيف صرح بيه المدير] ' + itemsDigest(r.p, 900) : '')).join('\n\n');
-    return (lines + (blocks ? '\n\n' + blocks : '')).slice(0, 4000);
+    const blocks = rows.filter(r=> dgOf(r.p)).map(r=> '[عقد ' + r.p.name + ']\n' + (t => t.slice(0, full.includes(r) ? 3200 : 450) + (t.length > (full.includes(r) ? 3200 : 450) ? '\n[…ملخص مقتطع: الذاكرة الكاملة ' + t.length + ' حرف]' : ''))(dgOf(r.p)) + (full.includes(r) && itemStats(r.p).got ? '\n[إنجاز البنود كيف صرح بيه المدير] ' + itemsDigest(r.p, 900) : '')).join('\n\n');
+    return (lines + (blocks ? '\n\n' + blocks : '')).slice(0, 5500);
   }
   const redKeys = rows => rows.flatMap(r=> r.al.filter(a=> a.lvl === 2).map(a=> r.p.id + '|' + plain(a.t)));
   function dailyChat(rows, text){
@@ -15853,7 +16006,7 @@ const SITE_AGENT = (function(){
       return '<div class="list-card" style="margin-bottom:8px;"><div class="lc-title" dir="auto">' + (worst === 2 ? '🔴 ' : worst === 1 ? '🟠 ' : '🟢 ') + escapeHtml(r.p.name) + '</div>'
         + '<div class="lc-meta">مصاريف ' + money(r.f.totalExpense) + ' درهم' + (r.f.budgetPct !== null ? ' · ' + pc(r.f.budgetPct) + ' من الميزانية' : '') + '</div>'
         + (r.al.length ? '<ul style="margin:6px 18px 0; padding:0; font-size:12.5px; line-height:1.7;">' + r.al.map(a=> '<li>' + (a.lvl === 2 ? '🔴 ' : '🟠 ') + a.t + '</li>').join('') + '</ul>' : '<div style="font-size:12.5px; margin-top:4px;">كلشي مزيان حسب المعطيات.</div>')
-        + '<label style="display:flex; align-items:center; gap:6px; margin-top:8px; font-size:12px;">نسبة الإنجاز <input type="number" min="0" max="100" inputmode="decimal" data-sa-pg="' + r.p.id + '" value="' + (r.prog === null ? '' : r.prog) + '" style="width:80px;"> %</label>' + photoBar(r.p.id) + termsBar(r.p) + '</div>';
+        + '<label style="display:flex; align-items:center; gap:6px; margin-top:8px; font-size:12px;">نسبة الإنجاز <input type="number" min="0" max="100" inputmode="decimal" data-sa-pg="' + r.p.id + '" value="' + (r.prog === null ? '' : Math.round(r.prog * 10) / 10) + '"' + (r.byItems ? ' disabled title="محسوبة من البنود الموزونة"' : '') + ' style="width:80px;"> %</label>' + photoBar(r.p.id) + termsBar(r.p) + '</div>';
     }).join('');
   }
 
@@ -15865,9 +16018,9 @@ const SITE_AGENT = (function(){
       const rows = analyse();
       out.innerHTML = codeHtml(rows) + '<div id="siteAgentAI" style="margin-top:8px; font-size:13px;"></div>';
       out.querySelectorAll('[data-sa-pg]').forEach(inp=>{
-        inp.onchange = ()=>{
+        inp.onchange = inp.onblur = ()=>{
           const v = inp.value === '' ? null : Math.min(100, Math.max(0, +inp.value || 0));
-          updateProject(inp.dataset.saPg, {progressPct: v});
+          updateProject(inp.dataset.saPg, {progressPct: v, progressAt: Date.now()});
           inp.style.borderColor = '#2e7d32';                // تسجل. دوز على «تحليل الأوراش» باش يتحدّث التحليل
         };
       });
@@ -15875,7 +16028,7 @@ const SITE_AGENT = (function(){
       if(!rows.length) return;
       const ai = out.querySelector('#siteAgentAI'), d = data(rows), sig = JSON.stringify(d);
       let text = stored(sig);
-      if(!text){ ai.textContent = '⏳ كنحلل...'; text = await askAI(mkPrompt(d)); keep(sig, text); }
+      if(!text){ ai.textContent = '⏳ كنحلل...'; text = await askChecked(d); keep(sig, text); }
       ai.innerHTML = ''; renderRichBotContent(ai, text);
     }catch(e){
       const ai = document.getElementById('siteAgentAI');
@@ -15908,7 +16061,7 @@ const SITE_AGENT = (function(){
       const today = todayStr(), x = rd(), sig = JSON.stringify(data(rows));
       let text = (x && x.date === today) ? (x.text || '') : '';
       if(!x || x.date !== today){
-        try{ text = await askAI(mkPrompt(data(rows))); keep(sig, text); }
+        try{ text = await askChecked(data(rows)); keep(sig, text); }
         catch(e){ save({date: today, ts: Date.now(), sig: '', text: ''}); }
       }
       try{ renderDaily(rows, text); }catch(e){ console.error('وكيل الأوراش (البطاقة):', e); }
@@ -15928,11 +16081,11 @@ const SITE_AGENT = (function(){
   function buildSchedule(){
     const now = Date.now(), out = [], DAY = 864e5;
     const add = (id, at, text)=>{ if(isFinite(at) && at > now + 60e3 && at < now + 40 * DAY) out.push({id, at, text}); };
-    let first = true; const hm = new Date(now), stamp = ymd(now).slice(8) + '/' + ymd(now).slice(5, 7) + ' ' + String(hm.getHours()).padStart(2, '0') + ':' + String(hm.getMinutes()).padStart(2, '0');
+    let first = true, tailFor = null, tail = ''; try{ const rr = analyse(), cr = rr.reduce((n, r)=> n + r.al.filter(a=> a.lvl === 2).length, 0), co = rr.reduce((n, r)=> n + r.al.filter(a=> a.lvl === 1).length, 0); tail = (cr || co) ? '\n🔴 ' + cr + ' · 🟠 ' + co + ' تنبيهات (عدد فقط)' : '\n🟢 ما كاين حتى تنبيه'; }catch(e){} const hm = new Date(now), stamp = ymd(now).slice(8) + '/' + ymd(now).slice(5, 7) + ' ' + String(hm.getHours()).padStart(2, '0') + ':' + String(hm.getMinutes()).padStart(2, '0');
     for(let i = 0; i < 7; i++){
       const k = ymd(now + i * DAY), at = atH(k, 9); let tx = '☀️ ملخص الأوراش جاهز فيونس';
-      if(first && at > now + 60e3){ first = false; if(nrd().eff !== false){ try{ const e = effectifText(k); if(e) tx = '🧠 عليوة: صباح الخير ☀️\n' + e + '\n(معطيات التطبيق: ' + stamp + ')\nالتفاصيل فيونس.'; }catch(err){} } }
-      add('am-' + k, at, tx);
+      if(first && at > now + 60e3){ first = false; tailFor = k; if(nrd().eff !== false){ try{ const e = effectifText(k); if(e) tx = '🧠 عليوة: صباح الخير ☀️\n' + e + '\n(معطيات التطبيق: ' + stamp + ')\nالتفاصيل فيونس.'; }catch(err){} } }
+      add('am-' + k, at, tx + (tailFor === k ? tail : ''));
     }
     try{ computeDues().forEach(d=>{ const k = ymd(d.due), tx = d.kind === 'supplier' ? '⏰ عندك استحقاق مورّد — افتح يونس' : '💰 عندك استحقاق زبون — افتح يونس', h = hsh(d.kind + d.name); add('du-' + h + '-' + k, atH(k, 9), tx); add('du1-' + h + '-' + k, atH(k, 9) - DAY, tx); }); }catch(e){}
     try{ loadCheques().filter(c=> c.status !== 'cleared' && isYmd(c.date)).forEach(c=>{ const tx = '🧾 عندك شيك مستحق — افتح يونس'; add('ch-' + c.id, atH(c.date, 9), tx); if(c.dir !== 'in') add('ch1-' + c.id, atH(c.date, 9) - DAY, tx); }); }catch(e){}
@@ -15940,7 +16093,7 @@ const SITE_AGENT = (function(){
       const ctx = _projCtx();
       loadProjects().forEach(p=>{
         const T = p.terms || {};
-        if(T.start && T.days > 0){ const dl = ymd(Date.parse(T.start + 'T00:00:00') + T.days * DAY); [14, 7, 0].forEach(b=> add('dl' + b + '-' + p.id + '-' + dl, atH(dl, 9) - b * DAY, '📄 أجل عقد قريب — افتح يونس')); }
+        if(T.start && T.days > 0){ const dl = ymd(Date.parse(T.start + 'T00:00:00') + TD0(p) * DAY); [14, 7, 0].forEach(b=> add('dl' + b + '-' + p.id + '-' + dl, atH(dl, 9) - b * DAY, '📄 أجل عقد قريب — افتح يونس')); }
         projectFinancials(p, ctx).billing.sched.filter(r=> isYmd(r.due) && !r.covered).forEach(r=> add('pm-' + p.id + '-' + r.due, atH(r.due, 9), '💳 دفعة مستحقة اليوم — افتح يونس'));
       });
     }catch(e){}
@@ -16033,7 +16186,7 @@ const SITE_AGENT = (function(){
     if(!pick.length) h += 'الأوراش: ' + rows.map(r=> r.p.name).join(' ، ') + '\nما حدّدش المستخدم أي ورش: سولو سؤال واحد قصير (أي ورش؟) إلا ما كانش واضح من الطلب.\n';
     pick.forEach(r=>{
       const p = r.p, T = p.terms || {}, el = /^\d{4}-\d{2}-\d{2}$/.test(String(T.start || '')) ? Math.floor((Date.parse(today) - Date.parse(T.start)) / 864e5) : null;
-      h += '\n[ورش «' + p.name + '»] بداية العقد: ' + (T.start || 'غير مسجلة') + ' | الأجل: ' + (T.days ? T.days + ' يوم' : 'غير مسجل') + ' | الغرامة لكل يوم: ' + (T.penaltyPerDay || '—') + ' DH | سقف الغرامة: ' + (T.capPct ? T.capPct + '% من الصفقة' : '—') + ' | الإنجاز الإجمالي: ' + (r.prog !== null ? Math.round(r.prog) + '%' : 'غير محدد') + (el !== null ? ' | الأيام المنقضية: ' + el : '')
+      h += '\n[ورش «' + p.name + '»] بداية العقد: ' + (T.start || 'غير مسجلة') + ' | الأجل: ' + (T.days ? TD0(p) + ' يوم' + (T.extraDays ? ' (منها تمديد ' + T.extraDays + ')' : '') : 'غير مسجل') + ' | الغرامة لكل يوم: ' + (T.penaltyPerDay || '—') + ' DH | سقف الغرامة: ' + (T.capPct ? T.capPct + '% من الصفقة' : '—') + ' | الإنجاز الإجمالي: ' + (r.prog !== null ? Math.round(r.prog) + '%' : 'غير محدد') + (el !== null ? ' | الأيام المنقضية: ' + el : '')
         + '\nالبنود المتعاقد عليها ونسبة إنجاز كل بند:\n' + (scopeItems(p).map(x=> '- ' + x + ' = ' + (itemPct(p, x) === null ? 'ما تحددش' : Math.round(itemPct(p, x)) + '%')).join('\n') || '(ما كاين حتى بند فذاكرة العقد)') + '\n';
     });
     return (h + '\n' + statusText(q)).slice(0, 7000);
@@ -16049,7 +16202,7 @@ const SITE_AGENT = (function(){
       const q = ((msgs || []).slice().reverse().find(m=> m && m.role === 'user') || {}).text || '';
       const asAgent = _isAgentQ(q);
       if(!asAgent && !/مشروع|مشاريع|ورش|أوراش|اوراش|إنجاز|انجاز|تأخر|تاخر|غرامة|غرامه|عقد|ميزانية|ميزانيه|الأجل|اجل|أشغال|اشغال|بند|بنود|صفقة|متعاقد|لوط|فلوط|الدفعة|دفعات|الضمان|retenue/i.test(q)) return base;
-      return base + '\n\n[حالة الأوراش — محسوبة بالكود: استعملها وما تخترع أرقام. ملخص العقد [عقد ...] هو المرجع: ما تناقضوه، وإلا الحاجة ما مذكورة فيه قولها صراحة]\n' + statusText(q)
+      return base + '\n\n[حالة الأوراش — محسوبة بالكود: استعملها وما تخترع أرقام. ملخص العقد [عقد ...] هو المرجع: ما تناقضوه، وإلا ما لقيتيش الحاجة فالملخص المبعوث قول «ما لقيتهاش فملخص العقد المحفوظ، راجع العقد الأصلي» وما تأكدش أنها ماشي فالعقد]\n' + statusText(q)
         + (asAgent ? '\n[وضع عليوة: سميتك «عليوة»، وكيل الأوراش ديال المدير العام. بدا جوابك بعبارة «🧠 عليوة:» وجاوب كمدير عمليات خبير فالبناء: حلل، نبّه للمخاطر، واقترح خطوات واضحة، بالدارجة المغربية وبأرقام الحالة فقط.]' : '');
     }catch(e){ return base; }
   };
@@ -16059,6 +16212,632 @@ const SITE_AGENT = (function(){
   try{ ensureUI(); }catch(e){}
   return {run, analyse, data, auto, analysePhotos, PH, readContract, watch, statusText, buildSchedule, pushSchedule, effectifText};
 })();
+</script>
+
+<!-- ===== حسابات الموظفين الآمنة: حط Web API Key ديال Firebase فـ apiKey (Project settings ← General) ===== -->
+<script id="empCloudConfig" type="application/json">{"apiKey":""}</script>
+<script>
+/* ===================================================================
+   حسابات الموظفين الآمنة — Firebase Auth (إيميل + كلمة سر) + قواعد على السيرفر
+   وحدة معزولة: ما كتبدّل حتى حاجة فمنطق المدير. كتبقى خاملة حتى تحط Web API Key.
+   - المدير = "مركز" (hub): كينشر لكل موظف غير ما يحق ليه يشوفو (feed/<uid>)
+   - الموظف كيحمّل غير feed ديالو، وكيصيفط إضافاتو ل inbox/<uid>، والمدير كيدمجها
+   =================================================================== */
+(function(){
+'use strict';
+var G = (typeof window !== 'undefined') ? window : globalThis;
+var NS = 'alioua_emp_';                       // ما كيبدا بـ alioua_btp_ => عمرو كيتزامن سحابيًا
+var K = {mode:NS+'mode', sess:NS+'session', adm:NS+'admin_session', hub:NS+'hub', hash:NS+'pubhash',
+         notices:NS+'notices', log:NS+'log', seen:NS+'notice_seen', base:NS+'base_', known:NS+'known_', lastok:NS+'last_ok', apikey:NS+'apikey_local'};
+var LEASE_MS = 14*24*3600*1000;               // بلا اتصال أكثر من 14 يوم => خاص تجديد الإذن
+
+/* الأقسام -> مفاتيح البيانات (w=false: قراءة فقط للموظف) */
+var SEC = {
+  appt:      {ar:'📆 المواعيد',          keys:['alioua_btp_appointments'], w:true},
+  expenses:  {ar:'💰 المصاريف',          keys:['alioua_btp_transactions'], w:true},
+  invoices:  {ar:'🧾 الفواتير',          keys:['alioua_btp_pdf_invoices'], w:true},
+  customers: {ar:'🤝 العملاء',           keys:['alioua_btp_customers','alioua_btp_customer_payments'], w:true},
+  providers: {ar:'🧑‍💼 مقدِّمو الخدمات',  keys:['alioua_btp_clients','alioua_btp_invoices','alioua_btp_client_payments'], w:true},
+  suppliers: {ar:'🚚 الموردين',          keys:['alioua_btp_suppliers','alioua_btp_purchases','alioua_btp_supplier_payments','alioua_btp_purchase_orders'], w:true},
+  caisse:    {ar:'💵 سيولة',             keys:['alioua_btp_caisse'], w:false},
+  workers:   {ar:'👷 الأجراء',           keys:['alioua_btp_workers','alioua_btp_attendance','alioua_btp_worker_payments','alioua_btp_worker_extras'], w:true},
+  cheques:   {ar:'📅 الآجال والشيكات',   keys:['alioua_btp_cheques'], w:true},
+  projects:  {ar:'📁 المشاريع',          keys:['alioua_btp_projects'], w:true}
+};
+var SUBMAP = {expenses:'subExpenses', invoices:'subInvoices', customers:'subCustomers', providers:'subClients',
+              suppliers:'subSuppliers', caisse:'subCaisse', workers:'subWorkers', cheques:'subCheques', projects:'subProjects'};
+var SEC_IDS = Object.keys(SEC);
+
+/* ---------- أدوات صغيرة ---------- */
+function lsGet(k){ try{ return LS.getItem(k); }catch(e){ return null; } }
+function lsSet(k,v){ try{ LS.setItem(k, v); return true; }catch(e){ console.error(e); return false; } }
+function lsDel(k){ try{ LS.removeItem(k); }catch(e){} }
+function jget(k,d){ try{ var v = lsGet(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } }
+function jset(k,o){ return lsSet(k, JSON.stringify(o)); }
+function h32(s){ var h = 5381; for(var i=0;i<s.length;i++){ h = ((h<<5)+h+s.charCodeAt(i))|0; } return (h>>>0).toString(36)+s.length.toString(36); }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function bypass(fn){ try{ if(typeof AUDIT !== 'undefined' && AUDIT.withBypass) return AUDIT.withBypass(fn); }catch(e){} return fn(); }
+function saveKey(k,str){ return bypass(function(){ return (typeof safeSetItem === 'function') ? safeSetItem(k,str) : lsSet(k,str); }); }
+function refreshViews(){ try{ if(typeof refreshAllViews === 'function') refreshAllViews(); }catch(e){ console.error(e); } }
+function say(msg){ try{ alert(msg); }catch(e){} }
+function nowTs(){ return Date.now(); }
+function perm(P, sec){ var v = P && P[sec]; return (v === 'w' || v === 'r') ? v : ''; }
+function keyPerm(P, key){            // أعلى صلاحية بين الأقسام لي كتشمل هاد المفتاح
+  var best = '';
+  SEC_IDS.forEach(function(s){ if(SEC[s].keys.indexOf(key) >= 0){ var p = perm(P,s); if(p === 'w' && SEC[s].w) best = 'w'; else if(p && best !== 'w') best = 'r'; } });
+  return best;
+}
+function permKeys(P){ var o = []; SEC_IDS.forEach(function(s){ if(perm(P,s)) SEC[s].keys.forEach(function(k){ if(o.indexOf(k)<0) o.push(k); }); }); return o; }
+function normItem(x){ var c = {}; for(var p in x){ if(p !== 'createdBy') c[p] = x[p]; } return JSON.stringify(c); }
+
+/* ---------- الإعداد + Firebase Auth (REST) ---------- */
+function htmlKey(){
+  try{ var el = document.getElementById('empCloudConfig'); var c = JSON.parse((el && el.textContent) || '{}'); if(c.apiKey) return String(c.apiKey).trim(); }catch(e){}
+  return '';
+}
+function cfgKey(){
+  var k = htmlKey(); if(k) return k;
+  try{ return (lsGet(K.apikey) || '').trim(); }catch(e){}
+  return '';
+}
+var AR_ERR = {
+  EMAIL_NOT_FOUND:'الإيميل أو كلمة السر غير صحيحة', INVALID_PASSWORD:'الإيميل أو كلمة السر غير صحيحة', INVALID_LOGIN_CREDENTIALS:'الإيميل أو كلمة السر غير صحيحة',
+  USER_DISABLED:'هاد الحساب موقوف', EMAIL_EXISTS:'هاد الإيميل مسجّل من قبل', WEAK_PASSWORD:'كلمة السر ضعيفة (6 أحرف على الأقل)',
+  INVALID_EMAIL:'الإيميل غير صالح', MISSING_PASSWORD:'كلمة السر ناقصة', OPERATION_NOT_ALLOWED:'خاصك تفعّل Email/Password فـ Firebase ← Authentication ← Sign-in method',
+  TOO_MANY_ATTEMPTS_TRY_LATER:'محاولات كثيرة، جرّب من بعد شوية', NO_API_KEY:'مفتاح Firebase Web API ما محطوطش بعد', API_KEY_INVALID:'مفتاح Firebase Web API غير صحيح',
+  TOKEN_EXPIRED:'انتهت الجلسة، دخل من جديد', USER_NOT_FOUND:'الحساب ما بقاش موجود', CREDENTIAL_TOO_OLD_LOGIN_AGAIN:'دخل من جديد'
+};
+function arErr(e){
+  var c = String((e && (e.code || e.message)) || e || '').split(' ')[0].replace(/[^A-Z_]/g,'');
+  if(String((e&&e.message)||'').indexOf('API key not valid') >= 0) c = 'API_KEY_INVALID';
+  if(String((e&&e.message)||'').indexOf('Failed to fetch') >= 0 || (e && e.name === 'TypeError')) return 'ما كاينش اتصال بالإنترنت';
+  if(e && e.status === 401) return 'ما عندكش الحق (تأكد من القواعد و UID المدير)';
+  return AR_ERR[c] || ('خطأ: ' + (e && e.message ? e.message : e));
+}
+async function idp(method, body){
+  var key = cfgKey(); if(!key){ var e0 = new Error('NO_API_KEY'); e0.code = 'NO_API_KEY'; throw e0; }
+  var r = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:'+method+'?key='+encodeURIComponent(key),
+    {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+  var j = await r.json().catch(function(){ return {}; });
+  if(!r.ok){ var m = (j.error && j.error.message) || ('HTTP_'+r.status); var e = new Error(m); e.code = m; throw e; }
+  return j;
+}
+async function refreshIdToken(rt){
+  var key = cfgKey(); if(!key){ var e0 = new Error('NO_API_KEY'); e0.code = 'NO_API_KEY'; throw e0; }
+  var r = await fetch('https://securetoken.googleapis.com/v1/token?key='+encodeURIComponent(key),
+    {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(rt)});
+  var j = await r.json().catch(function(){ return {}; });
+  if(!r.ok){ var m = (j.error && j.error.message) || ('HTTP_'+r.status); var e = new Error(m); e.code = m; e.fatal = true; throw e; }
+  return j;
+}
+function mkSess(j, prev){
+  var s = prev || {};
+  s.uid = j.localId || j.user_id || s.uid; s.email = j.email || s.email || '';
+  s.idToken = j.idToken || j.id_token; s.refreshToken = j.refreshToken || j.refresh_token || s.refreshToken;
+  s.exp = nowTs() + (parseInt(j.expiresIn || j.expires_in || '3600', 10) - 90) * 1000;
+  return s;
+}
+async function tokenOf(s, save){
+  if(!s) return null;
+  if(s.idToken && s.exp > nowTs()) return s.idToken;
+  var j = await refreshIdToken(s.refreshToken);
+  mkSess(j, s); if(save) save(s);
+  return s.idToken;
+}
+async function dbReq(method, path, token, body){
+  var url = getFirebaseDbUrl() + '/' + path + '.json?auth=' + encodeURIComponent(token);
+  var o = {method: method};
+  if(body !== undefined){ o.body = JSON.stringify(body); o.headers = {'Content-Type':'application/json'}; }
+  var r = await fetch(url, o);
+  if(!r.ok){ var e = new Error('DB_'+r.status); e.status = r.status; throw e; }
+  if(r.status === 204) return null;
+  var t = await r.text(); return t ? JSON.parse(t) : null;
+}
+
+/* قواعد Firebase الجاهزة (نفس ملف database.rules.emp_v1.json) — كيتعوّض __UID__ بـ UID المدير */
+var RULES_OBJ = {"rules": {".read": false, ".write": false, "yunes_sync_v2": {"$h": {".read": true, ".write": true}}, "yunes_hist_v2": {"$h": {".read": true, ".write": true}}, "emp_v1": {"users": {".read": "auth != null && auth.uid === '__UID__'", "$uid": {".read": "auth != null && auth.uid === $uid", ".write": "auth != null && auth.uid === '__UID__'"}}, "feed": {".read": "auth != null && auth.uid === '__UID__'", ".write": "auth != null && auth.uid === '__UID__'", "$uid": {".read": "auth != null && auth.uid === $uid && root.child('emp_v1/users/' + $uid + '/active').val() === true"}}, "inbox": {".read": "auth != null && auth.uid === '__UID__'", ".write": "auth != null && auth.uid === '__UID__'", "$uid": {".read": "auth != null && auth.uid === $uid", "$oid": {".write": "auth != null && auth.uid === $uid && !data.exists() && newData.exists() && root.child('emp_v1/users/' + $uid + '/active').val() === true && root.child('emp_v1/users/' + $uid + '/perms/' + newData.child('sec').val()).val() === 'w'", ".validate": "newData.hasChildren(['sec','key','id','item','ts']) && newData.child('sec').isString() && newData.child('key').isString() && newData.child('id').isString() && newData.child('item').isString() && newData.child('item').val().length < 300000 && newData.child('ts').isNumber()"}}}}}};
+function rulesText(uid){ return JSON.stringify(RULES_OBJ, null, 2).split('__UID__').join(uid); }
+
+/* ---------- الحالة ---------- */
+var pending = null;                                    // دخول موظف تم من شاشة القفل، كيتسجّل مورا فتح الـPIN
+function empMode(){ return lsGet(K.mode) === '1'; }
+function empActive(){ try{ return currentRole === 'employee' && empMode(); }catch(e){ return false; } }
+function adminRole(){ try{ return currentRole === 'admin' && !empMode(); }catch(e){ return false; } }
+function isHub(){ return adminRole() && lsGet(K.hub) === '1' && !!jget(K.adm, null); }
+function empSess(){ return jget(K.sess, null); }
+function admSess(){ return jget(K.adm, null); }
+function empPerms(){ var s = empSess(); return (s && s.perms) || {}; }
+async function adminToken(){ var s = admSess(); if(!s) return null; return tokenOf(s, function(x){ jset(K.adm, x); }); }
+async function empToken(){ var s = empSess(); if(!s) return null; return tokenOf(s, function(x){ jset(K.sess, x); }); }
+function logLine(t){ try{ var l = jget(K.log, []); l.unshift(new Date().toLocaleString('fr-FR') + ' — ' + t); jset(K.log, l.slice(0, 25)); }catch(e){} }
+
+/* =====================  جهة المدير: النشر + دمج الوارد  ===================== */
+function filterKey(k, v, uid, u, P){
+  if(!Array.isArray(v)) return v;
+  if(k === 'alioua_btp_transactions'){ v = v.filter(function(t){ return t && t.type === 'expense'; }); if(u.expOwn) v = v.filter(function(t){ return t.createdBy === uid; }); }
+  if(k === 'alioua_btp_cheques') v = v.filter(function(c){ return c && c.dir !== 'in'; });
+  if(k === 'alioua_btp_appointments' && !perm(P,'cheques')) v = v.filter(function(a){ return !(a && a.chq); });
+  return v;
+}
+function buildFeed(uid, u){
+  var P = u.perms || {}, data = {};
+  permKeys(P).forEach(function(k){
+    var raw = lsGet(k); if(raw == null) return;
+    var v; try{ v = JSON.parse(raw); }catch(e){ return; }
+    data[k] = JSON.stringify(filterKey(k, v, uid, u, P));
+  });
+  return data;
+}
+var pubBusy = false;
+async function publishAll(force){
+  if(!isHub() || pubBusy) return false; pubBusy = true;
+  try{
+    var tok = await adminToken(); if(!tok) return false;
+    var users = (await dbReq('GET','emp_v1/users',tok)) || {};
+    var hashes = jget(K.hash, {}), notices = jget(K.notices, {}), changed = false;
+    for(var uid in users){
+      var u = users[uid];
+      if(!u || u.active !== true){ if(hashes[uid]){ await dbReq('DELETE','emp_v1/feed/'+uid,tok); delete hashes[uid]; changed = true; } continue; }
+      var payload = {data: buildFeed(uid,u), notices: notices[uid] || [], v: 1};
+      var h = h32(JSON.stringify(payload));
+      if(!force && hashes[uid] === h) continue;
+      payload.updatedAt = nowTs();
+      await dbReq('PUT','emp_v1/feed/'+uid, tok, payload);
+      hashes[uid] = h; changed = true;
+    }
+    if(changed) jset(K.hash, hashes);
+    return true;
+  }catch(e){ console.error('publish', e); logLine('⚠️ نشر الموظفين تعثّر: ' + arErr(e)); return false; }
+  finally{ pubBusy = false; }
+}
+function applyOp(uid, u, op, lists, touched){
+  if(!u || u.active !== true) return 'الحساب موقوف';
+  if(!op || typeof op.sec !== 'string' || !SEC[op.sec]) return 'قسم غير معروف';
+  if(!SEC[op.sec].w || (u.perms || {})[op.sec] !== 'w') return 'ما عندك حق الإدخال فهاد القسم';
+  if(SEC[op.sec].keys.indexOf(op.key) < 0) return 'عملية غير مسموحة';
+  var item; try{ item = JSON.parse(op.item); }catch(e){ return 'سجل تالف'; }
+  if(!item || typeof item !== 'object' || Array.isArray(item) || item.id == null || String(item.id) !== String(op.id)) return 'سجل غير صالح';
+  if(op.sec === 'expenses' && item.type !== 'expense') return 'الموظف كيسجّل غير المصاريف';
+  if(!lists[op.key]){ var raw = lsGet(op.key), arr = []; try{ arr = raw ? JSON.parse(raw) : []; }catch(e){ return 'بيانات المدير غير قابلة للقراءة'; } if(!Array.isArray(arr)) return 'نوع بيانات غير مدعوم'; lists[op.key] = arr; }
+  var arr2 = lists[op.key], idx = -1;
+  for(var i=0;i<arr2.length;i++){ if(arr2[i] && String(arr2[i].id) === String(item.id)){ idx = i; break; } }
+  item.createdBy = uid;
+  if(idx < 0){ arr2.push(item); touched[op.key] = true; return true; }
+  if(arr2[idx].createdBy === uid){ if(JSON.stringify(arr2[idx]) !== JSON.stringify(item)){ arr2[idx] = item; touched[op.key] = true; } return true; }
+  return 'ما تقدرش تعدّل سجل ما سجلتوش نتا';
+}
+var inboxBusy = false;
+async function processInbox(){
+  if(!isHub() || inboxBusy) return 0; inboxBusy = true;
+  try{
+    var tok = await adminToken(); if(!tok) return 0;
+    var inbox = await dbReq('GET','emp_v1/inbox',tok); if(!inbox) return 0;
+    var users = (await dbReq('GET','emp_v1/users',tok)) || {};
+    var lists = {}, touched = {}, notices = jget(K.notices, {}), del = [], n = 0, merged = 0;
+    Object.keys(inbox).forEach(function(uid){
+      var ops = inbox[uid] || {};
+      Object.keys(ops).sort(function(a,b){ return (ops[a].ts||0) - (ops[b].ts||0); }).forEach(function(oid){
+        var res = applyOp(uid, users[uid], ops[oid], lists, touched); n++;
+        if(res === true) merged++;
+        else{
+          var nl = notices[uid] || (notices[uid] = []);
+          if(!nl.some(function(x){ return x.id === oid; })) nl.push({id: oid, t: '⚠️ ما تقبّلاتش إضافة/تعديل فـ ' + ((SEC[ops[oid].sec]||{}).ar || '—') + ': ' + res, ts: nowTs()});
+          while(nl.length > 20) nl.shift();
+          logLine('رفض عملية ' + uid.slice(0,6) + ': ' + res);
+        }
+        del.push([uid, oid]);
+      });
+    });
+    var okSave = true;
+    Object.keys(touched).forEach(function(k){ if(!saveKey(k, JSON.stringify(lists[k]))) okSave = false; });
+    if(!okSave){ logLine('⚠️ تعذّر حفظ دمج الموظفين محليًا — العمليات بقات فالانتظار'); return 0; }
+    jset(K.notices, notices);
+    if(merged){ logLine('تم دمج ' + merged + ' عملية من الموظفين'); refreshViews(); try{ if(typeof scheduleCloudSync === 'function') scheduleCloudSync(); }catch(e){} }
+    // ننشرو feed الجديد قبل ما نمسحو العمليات: الموظف ما كيشوفش سجلو كيختفي. إلا فشل النشر العمليات كتبقى (الدمج idempotent)
+    inboxBusy = false;
+    var pubOk = await publishAll(true);
+    if(!pubOk){ logLine('⚠️ النشر ما تمّش: العمليات بقات فالانتظار'); return n; }
+    for(var i=0;i<del.length;i++){ try{ await dbReq('DELETE','emp_v1/inbox/'+del[i][0]+'/'+del[i][1], tok); }catch(e){ console.error(e); } }
+    return n;
+  }catch(e){ console.error('inbox', e); logLine('⚠️ قراءة وارد الموظفين تعثّرت: ' + arErr(e)); return 0; }
+  finally{ inboxBusy = false; }
+}
+var hubTimer = null, hubLoop = null;
+function hubChanged(){ clearTimeout(hubTimer); hubTimer = setTimeout(function(){ publishAll(false); }, 4000); }
+function startHubLoop(){ if(hubLoop) return; var tick = function(){ if(isHub()){ processInbox().then(function(){ return publishAll(false); }); } }; hubLoop = setInterval(tick, 45000); setTimeout(tick, 1500); }
+
+/* ---- إدارة الحسابات (المدير) ---- */
+async function adminConnect(email, pw, create){
+  var j = await idp(create ? 'signUp' : 'signInWithPassword', {email: email, password: pw, returnSecureToken: true});
+  var s = mkSess(j); s.email = email; jset(K.adm, s);
+  var tok = s.idToken, ok = true;
+  try{ await dbReq('GET','emp_v1/users', tok); }catch(e){ ok = false; if(e.status !== 401) throw e; }
+  return {uid: s.uid, authorized: ok};
+}
+async function listEmployees(){ var tok = await adminToken(); return (await dbReq('GET','emp_v1/users',tok)) || {}; }
+async function createEmployee(o){
+  var tok = await adminToken(); if(!tok) throw new Error('خاصك تربط حساب المدير أولاً');
+  var uid;
+  try{ var j = await idp('signUp', {email:o.email, password:o.password, returnSecureToken:true}); uid = j.localId; }
+  catch(e){
+    if(String(e.code).indexOf('EMAIL_EXISTS') === 0){ var j2 = await idp('signInWithPassword', {email:o.email, password:o.password, returnSecureToken:true}); uid = j2.localId; }
+    else throw e;
+  }
+  await dbReq('PUT','emp_v1/users/'+uid, tok, {name:o.name, email:o.email, active:true, perms:o.perms, expOwn:!!o.expOwn, createdAt:nowTs()});
+  logLine('إنشاء حساب موظف: ' + o.name);
+  await publishAll(true); return uid;
+}
+async function updateEmployee(uid, patch){ var tok = await adminToken(); await dbReq('PATCH','emp_v1/users/'+uid, tok, patch); logLine('تعديل حساب: ' + uid.slice(0,6)); await publishAll(true); }
+async function resetPassword(email){ await idp('sendOobCode', {requestType:'PASSWORD_RESET', email:email}); }
+
+/* =====================  جهة الموظف  ===================== */
+async function empLogin(email, pw){
+  var j = await idp('signInWithPassword', {email: email, password: pw, returnSecureToken: true});
+  var s = mkSess(j); s.email = email;
+  var u = null;
+  try{ u = await dbReq('GET','emp_v1/users/'+s.uid, s.idToken); }catch(e){ if(e.status === 401){ var er = new Error('NOT_REGISTERED'); er.code = 'NOT_REGISTERED'; throw er; } throw e; }
+  if(!u || u.active !== true){ var e2 = new Error('INACTIVE'); e2.code = 'INACTIVE'; throw e2; }
+  s.name = u.name || email; s.perms = u.perms || {}; s.expOwn = !!u.expOwn;
+  pending = s; return s;
+}
+function wipeEmployeeData(){
+  SEC_IDS.forEach(function(sec){ SEC[sec].keys.forEach(function(k){ lsDel(k); lsDel(K.base+k); lsDel(K.known+k); }); });
+  [K.mode,K.sess,K.seen,K.lastok].forEach(lsDel);
+}
+function onUnlock(){
+  try{
+    if(pending){
+      var p = pending; pending = null;
+      var nonEmpty = false; try{ nonEmpty = (typeof dataScore === 'function') && dataScore(collectAllAppData()) > 0; }catch(e){}
+      var cur = empSess();
+      if(!empMode() && nonEmpty){ setTimeout(function(){ say('هاد الجهاز فيه بيانات المدير، ما يمكنش يتحوّل لجهاز موظف. استعمل هاتف آخر.'); }, 300); return; }
+      if(empMode() && cur && cur.uid !== p.uid) wipeEmployeeData();
+      jset(K.sess, p); lsSet(K.mode, '1'); lsSet(K.lastok, String(nowTs()));
+    }
+    if(empMode()){ currentRole = 'employee'; }
+  }catch(e){ console.error(e); }
+}
+function applyEmpUi(){
+  var P = empPerms(), can = function(s){ return !!perm(P,s); };
+  var hide = function(el,on){ if(el) el.classList.toggle('role-hidden', !!on); };
+  var nav = function(v){ return document.querySelector('#bottomNav .nav-btn[data-view="'+v+'"]'); };
+  SEC_IDS.forEach(function(sec){
+    var sid = SUBMAP[sec]; if(!sid) return;
+    hide(document.querySelector('.sub-nav-btn[data-sub="'+sid+'"]'), !can(sec));
+    var v = document.getElementById(sid); if(v) v.classList.toggle('emp-ro', perm(P,sec) === 'r' || !SEC[sec].w);
+  });
+  var subs = Object.keys(SUBMAP).filter(can);
+  hide(nav('viewAccounting'), !subs.length); hide(nav('viewAppt'), !can('appt'));
+  hide(nav('viewMarketing'), true); hide(nav('viewChat'), true);
+  var views = []; if(can('appt')) views.push('viewAppt'); if(subs.length) views.push('viewAccounting');
+  var act = document.querySelector('.view.active');
+  if((!act || views.indexOf(act.id) < 0) && views.length && typeof _gotoView === 'function') _gotoView(views[0]);
+  var sv = document.querySelector('.sub-view.active');
+  if(subs.length && sv && !subs.some(function(s){ return SUBMAP[s] === sv.id; })){
+    var b = document.querySelector('.sub-nav-btn[data-sub="'+SUBMAP[subs[0]]+'"]'); if(b) b.click();
+  }
+}
+var syncBusy = false, revokeHits = 0, lastDelWarn = 0;
+async function syncEmp(){
+  if(!empActive() || syncBusy) return; syncBusy = true;
+  try{
+    var s = empSess(); if(!s) return;
+    var tok = await empToken(); if(!tok) return;
+    var P = s.perms || {}, uid = s.uid;
+    // 1) الصلاحيات + هل الحساب مازال نشط
+    var u = null;
+    try{ u = await dbReq('GET','emp_v1/users/'+uid, tok); revokeHits = 0; }
+    catch(e){ if(e.status === 401 || e.status === 403){ revokeHits++; if(revokeHits >= 2){ revoke('تم توقيف حسابك.'); } return; } throw e; }
+    if(!u || u.active !== true){ revoke('تم توقيف حسابك.'); return; }
+    if(JSON.stringify(u.perms||{}) !== JSON.stringify(P) || !!u.expOwn !== !!s.expOwn || u.name !== s.name){
+      s.perms = u.perms || {}; s.expOwn = !!u.expOwn; s.name = u.name || s.name; jset(K.sess, s); P = s.perms; try{ applyRolePermissions(); }catch(e){}
+    }
+    var keys = permKeys(P), snap = {};
+    // 2) نقراو inbox أولاً ثم feed (المدير كينشر قبل ما يمسح العمليات) ونحدّثو النسخة المرجعية
+    var have = (await dbReq('GET','emp_v1/inbox/'+uid, tok)) || {}, ops = [], dropped = 0;
+    var feed = await dbReq('GET','emp_v1/feed/'+uid, tok);
+    lsSet(K.lastok, String(nowTs()));
+    if(feed && feed.data) keys.forEach(function(k){
+      if(feed.data[k] == null) return;
+      lsSet(K.base+k, feed.data[k]);
+      try{   // نتفكرو كل id وصلنا من السيرفر: سجل شفناه وتصفّى من بعد (تغيّرت الصلاحيات) ما كيتحسبش "جديد"
+        var arr0 = JSON.parse(feed.data[k]);
+        if(Array.isArray(arr0)){ var kn0 = jget(K.known+k, []), st0 = {}, grew = false; kn0.forEach(function(i){ st0[i] = 1; });
+          arr0.forEach(function(x){ if(x && x.id != null && !st0[String(x.id)]){ st0[String(x.id)] = 1; kn0.push(String(x.id)); grew = true; } });
+          if(grew) jset(K.known+k, kn0); }
+      }catch(e){}
+    });
+    // 3) نصيفطو التغييرات المحلية (diff مقابل النسخة المرجعية الجديدة)
+    keys.forEach(function(k){
+      snap[k] = lsGet(k);
+      if(keyPerm(P,k) !== 'w') return;
+      var cur = jget(k, null); if(!Array.isArray(cur)) return;
+      var base = jget(K.base+k, []), bm = {}, bc = {}, cm = {}, kn = {};
+      jget(K.known+k, []).forEach(function(i){ kn[i] = 1; });
+      base.forEach(function(x){ if(x && x.id != null){ bm[x.id] = normItem(x); bc[x.id] = x.createdBy; } });
+      cur.forEach(function(x){
+        if(!x || x.id == null) return; cm[x.id] = 1;
+        var j = normItem(x); if(bm[x.id] === j) return;
+        if(bm.hasOwnProperty(x.id) && bc[x.id] !== uid) return;   // سجل ديال المدير/موظف آخر: ما كيتعدّلش من عند الموظف
+        if(!bm.hasOwnProperty(x.id) && kn[String(x.id)]) return;  // سجل وصلنا من السيرفر وتصفّى من بعد: ماشي جديد
+        var sec = SEC_IDS.filter(function(z){ return SEC[z].keys.indexOf(k) >= 0 && perm(P,z) === 'w' && SEC[z].w; })[0]; if(!sec) return;
+        var item = {}; for(var p in x){ if(p !== 'createdBy') item[p] = x[p]; }
+        ops.push({sec: sec, key: k, id: String(x.id), item: JSON.stringify(item), ts: nowTs()});
+      });
+      base.forEach(function(x){ if(x && x.id != null && !cm[x.id]) dropped++; });
+    });
+    for(var i=0;i<ops.length;i++){
+      var oid = h32(ops[i].sec + '|' + ops[i].key + '|' + ops[i].id + '|' + ops[i].item);
+      if(have[oid]) continue;
+      await dbReq('PUT','emp_v1/inbox/'+uid+'/'+oid, tok, ops[i]);
+      have[oid] = ops[i];
+    }
+    if(dropped && nowTs() - lastDelWarn > 600000){ lastDelWarn = nowTs(); say('ℹ️ الموظف ما كيقدرش يمسح سجلات: أي سجل مسحتيه غادي يرجع. للمسح تواصل مع المدير.'); }
+    // 4) نطبقو النسخة الجديدة محليًا + overlay ديال العمليات اللي ما دمجاتش بعد
+    if(feed && feed.data){
+      var changed = false;
+      keys.forEach(function(k){
+        if(feed.data[k] == null) return;
+        var str = feed.data[k];
+        // overlay: عمليات مصيفطة وما دمجاتش بعد
+        var mine = Object.keys(have).map(function(o){ return have[o]; }).filter(function(o){ return o && o.key === k; }).sort(function(a,b){ return (a.ts||0)-(b.ts||0); });
+        if(mine.length){
+          try{
+            var arr = JSON.parse(str);
+            if(Array.isArray(arr)) mine.forEach(function(o){ var it = JSON.parse(o.item), ix = -1; for(var q=0;q<arr.length;q++){ if(arr[q] && String(arr[q].id) === String(it.id)){ ix = q; break; } } if(ix < 0) arr.push(it); else arr[ix] = it; });
+            str = JSON.stringify(arr);
+          }catch(e){}
+        }
+        if(lsGet(k) === str) return;
+        if(lsGet(k) !== snap[k]) return;          // تعدّل محليًا وقت المزامنة: نعاودو فالدورة الجاية
+        if(saveKey(k, str)) changed = true;
+      });
+      if(changed) refreshViews();
+      // 5) تنبيهات المدير (رفض عمليات...)
+      var seen = parseInt(lsGet(K.seen) || '0', 10), nl = Array.isArray(feed.notices) ? feed.notices : Object.keys(feed.notices || {}).map(function(z){ return feed.notices[z]; });
+      var fresh = nl.filter(function(x){ return x && x.ts > seen; });
+      if(fresh.length){ lsSet(K.seen, String(Math.max.apply(null, fresh.map(function(x){ return x.ts; })))); say(fresh.map(function(x){ return x.t; }).join('\n')); }
+    }
+    hideLease();
+  }catch(e){ console.error('syncEmp', e); if(e.fatal) revoke('انتهت صلاحية الجلسة، دخل من جديد.'); else checkLease(); }
+  finally{ syncBusy = false; }
+}
+function revoke(msg){ try{ wipeEmployeeData(); }catch(e){} say(msg + ' تم مسح بيانات الموظف من هاد الهاتف.'); try{ location.reload(); }catch(e){} }
+var empTimer = null;
+function empChanged(){ clearTimeout(empTimer); empTimer = setTimeout(syncEmp, 1500); }
+function startEmpLoop(){ if(G.__empLoop) return; G.__empLoop = setInterval(syncEmp, 30000); setTimeout(syncEmp, 800);
+  try{ document.addEventListener('visibilitychange', function(){ if(document.visibilityState === 'visible') syncEmp(); }); G.addEventListener('online', syncEmp); }catch(e){} checkLease(); }
+function leaseLeft(){ return LEASE_MS - (nowTs() - parseInt(lsGet(K.lastok) || '0', 10)); }
+function checkLease(){ try{ if(empActive() && leaseLeft() < 0) showLease(); }catch(e){} }
+function showLease(){
+  if(document.getElementById('empLease')) return;
+  var d = document.createElement('div'); d.id = 'empLease';
+  d.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(15,61,92,.97);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;font-size:15px;line-height:1.7';
+  d.innerHTML = '<div style="font-size:42px">🔒</div><div>لازم تتصل بالإنترنت باش يتجدّد الإذن (آخر مزامنة قديمة بزاف).</div><button id="empLeaseBtn" style="padding:10px 22px;border-radius:12px;border:0;font:inherit;background:#fff;color:#0F3D5C">🔄 إعادة المحاولة</button>';
+  document.body.appendChild(d);
+  document.getElementById('empLeaseBtn').onclick = function(){ syncEmp(); };
+}
+function hideLease(){ var d = document.getElementById('empLease'); if(d && leaseLeft() >= 0) d.remove(); }
+
+/* ---- واجهة الموظف: شارة + قائمة صغيرة ---- */
+function mountPill(){
+  if(document.getElementById('empPill')) return;
+  var s = empSess() || {};
+  var b = document.createElement('button'); b.id = 'empPill'; b.type = 'button';
+  b.textContent = '👷 ' + (s.name || 'موظف');
+  b.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 6px);left:8px;z-index:99990;background:rgba(15,61,92,.88);color:#fff;border:0;border-radius:14px;padding:5px 11px;font:inherit;font-size:12px;opacity:.9';
+  b.onclick = function(){
+    var m = document.getElementById('empMenu'); if(m){ m.remove(); return; }
+    m = document.createElement('div'); m.id = 'empMenu';
+    m.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 38px);left:8px;z-index:99991;background:#fff;color:#222;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.25);padding:6px;display:flex;flex-direction:column;min-width:190px';
+    var item = function(t, f){ var x = document.createElement('button'); x.type = 'button'; x.textContent = t; x.style.cssText = 'background:none;border:0;padding:10px 12px;text-align:right;font:inherit;font-size:14px'; x.onclick = function(){ m.remove(); f(); }; m.appendChild(x); };
+    item('🔄 مزامنة الآن', function(){ syncEmp(); });
+    item('🔑 تغيير كلمة السر', changePassword);
+    item('🚪 خروج من الحساب', function(){ if(confirm('تخرج وتمسح بيانات الموظف من هاد الهاتف؟')){ wipeEmployeeData(); location.reload(); } });
+    document.body.appendChild(m);
+  };
+  document.body.appendChild(b);
+}
+async function changePassword(){
+  var np = prompt('كلمة السر الجديدة (6 أحرف على الأقل):'); if(!np) return;
+  try{ var tok = await empToken(); var j = await idp('update', {idToken: tok, password: np, returnSecureToken: true}); var s = empSess(); mkSess(j, s); jset(K.sess, s); say('✅ تبدّلات كلمة السر.'); }
+  catch(e){ say('❌ ' + arErr(e)); }
+}
+
+/* ---- دخول الموظف من شاشة القفل ---- */
+function openLoginModal(){
+  if(document.getElementById('empLoginBox')) return;
+  var d = document.createElement('div'); d.id = 'empLoginBox';
+  d.style.cssText = 'position:fixed;inset:0;z-index:2147483100;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:18px';
+  d.innerHTML = '<div style="background:#fff;color:#222;border-radius:16px;padding:18px;width:100%;max-width:360px;direction:rtl">'
+    + '<h3 style="margin:0 0 10px">👷 دخول الموظف</h3>'
+    + '<input id="elEmail" type="email" dir="ltr" placeholder="الإيميل" autocomplete="username" style="width:100%;margin-bottom:8px">'
+    + '<input id="elPw" type="password" dir="ltr" placeholder="كلمة السر" autocomplete="current-password" style="width:100%;margin-bottom:8px">'
+    + '<div id="elMsg" style="font-size:12.5px;min-height:18px;color:#b00020;margin-bottom:8px"></div>'
+    + '<div style="display:flex;gap:6px"><button id="elGo" class="btn-primary" style="flex:2">دخول</button><button id="elCancel" class="btn-ghost" style="flex:1">إلغاء</button></div>'
+    + '<button id="elForgot" type="button" style="background:none;border:0;color:#0F3D5C;margin-top:10px;font:inherit;font-size:12.5px">نسيت كلمة السر؟</button></div>';
+  document.body.appendChild(d);
+  var msg = function(t, ok){ var m = document.getElementById('elMsg'); m.style.color = ok ? '#1b7f3b' : '#b00020'; m.textContent = t; };
+  document.getElementById('elCancel').onclick = function(){ d.remove(); };
+  document.getElementById('elForgot').onclick = async function(){
+    var em = document.getElementById('elEmail').value.trim(); if(!em){ msg('كتب الإيميل أولاً'); return; }
+    try{ await resetPassword(em); msg('تصيفط ليك رابط تغيير كلمة السر فالإيميل.', true); }catch(e){ msg(arErr(e)); }
+  };
+  document.getElementById('elGo').onclick = async function(){
+    var em = document.getElementById('elEmail').value.trim(), pw = document.getElementById('elPw').value;
+    if(!em || !pw){ msg('عمّر الإيميل وكلمة السر'); return; }
+    msg('⏳ ...', true);
+    try{
+      await empLogin(em, pw); d.remove();
+      var st = document.getElementById('lockSubtitle'); if(st) st.textContent = '✅ تم التحقق — دخّل رمز هاتفك (4 أرقام)';
+    }catch(e){
+      if(e.code === 'NOT_REGISTERED' || e.code === 'INACTIVE') msg('حسابك ما مفعّلش أو موقوف. تواصل مع المدير.');
+      else msg(arErr(e));
+    }
+  };
+}
+function injectLockLink(){
+  try{
+    if(!htmlKey()) return;
+    var lc = document.querySelector('#lockScreen .lock-content'); if(!lc || document.getElementById('empLoginLink')) return;
+    var b = document.createElement('button'); b.id = 'empLoginLink'; b.type = 'button'; b.textContent = '👷 دخول موظف (بالإيميل)';
+    b.style.cssText = 'margin-top:16px;background:none;border:1px solid rgba(255,255,255,.4);color:inherit;border-radius:12px;padding:9px 14px;font:inherit;font-size:13px;cursor:pointer';
+    b.onclick = openLoginModal; lc.appendChild(b);
+  }catch(e){ console.error(e); }
+}
+
+/* =====================  لوحة المدير فالإعدادات  ===================== */
+function panelHtml(){
+  return '<div id="empCloudBox" style="margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:10px;">'
+    + '<p class="mini-title" style="margin-bottom:6px;">🔐 حسابات الموظفين (آمنة — بالإيميل)</p>'
+    + '<div id="ecBody" style="font-size:12px;line-height:1.7"></div></div>';
+}
+function permSelect(id, val, sec){
+  var o = '<option value="">— مخفي</option><option value="r"'+(val==='r'?' selected':'')+'>👁️ مشاهدة</option>';
+  if(SEC[sec].w) o += '<option value="w"'+(val==='w'?' selected':'')+'>✍️ مشاهدة + إدخال</option>';
+  return '<label style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:3px 0"><span>'+SEC[sec].ar+'</span><select data-perm="'+sec+'" id="'+id+sec+'" style="width:auto">'+o+'</select></label>';
+}
+var editing = null;
+async function renderPanel(){
+  var box = document.getElementById('ecBody'); if(!box) return;
+  if(!adminRole()){ box.parentNode.style.display = 'none'; return; }
+  box.parentNode.style.display = '';
+  var key = cfgKey(), adm = admSess(), h = '';
+  if(!key){
+    h += '<div style="color:#b00020">⚠️ مفتاح Firebase Web API ما محطوطش. جيبو من Firebase ← Project settings ← General ← Web API Key.</div>'
+      + '<input id="ecKey" dir="ltr" placeholder="AIza..." style="width:100%;margin:6px 0"><button class="btn-ghost" data-act="savekey">حفظ المفتاح على هاد الجهاز (للتجربة)</button>'
+      + '<div style="color:#666;margin-top:4px">باش يشتغل عند الموظفين، خاص المفتاح يتحط فـ index.html (سطر empCloudConfig).</div>';
+    box.innerHTML = h; return;
+  }
+  if(!adm){
+    h += '<div>1) فعّل Email/Password فـ Firebase ← Authentication. 2) دخل بحساب المدير (أو أنشئو):</div>'
+      + '<input id="ecAdmEmail" type="email" dir="ltr" placeholder="إيميل المدير" style="width:100%;margin:6px 0">'
+      + '<input id="ecAdmPw" type="password" dir="ltr" placeholder="كلمة السر (6+)" style="width:100%;margin-bottom:6px">'
+      + '<div style="display:flex;gap:6px"><button class="btn-primary" data-act="admin-login" style="flex:1">دخول</button><button class="btn-ghost" data-act="admin-create" style="flex:1">إنشاء حساب المدير</button></div>'
+      + '<div id="ecMsg" style="color:#b00020;margin-top:6px"></div>';
+    box.innerHTML = h; return;
+  }
+  var legacy = false; try{ legacy = await EMP.has(); }catch(e){}
+  h += '<div>✅ متصل كمدير: <b dir="ltr">'+esc(adm.email)+'</b></div>'
+    + '<div>UID المدير (دخّلو فالقواعد): <b dir="ltr" style="user-select:all">'+esc(adm.uid)+'</b></div>'
+    + '<label style="display:flex;gap:6px;align-items:center;margin:6px 0"><input type="checkbox" id="ecHub"'+(lsGet(K.hub)==='1'?' checked':'')+'> هاد الجهاز هو مركز الموظفين (كينشر ويدمج) — فعّلو فجهاز واحد فقط</label>'
+    + '<div style="display:flex;gap:6px;margin-bottom:6px"><button class="btn-ghost" data-act="publish" style="flex:1">📤 نشر الآن</button><button class="btn-ghost" data-act="inbox" style="flex:1">📥 دمج الوارد</button><button class="btn-ghost" data-act="admin-out" style="flex:1">خروج</button></div>';
+  if(legacy) h += '<div style="background:#fff3cd;border-radius:8px;padding:8px;margin:6px 0">⚠️ كاين رمز موظف قديم (PIN) على هاد الجهاز — ماشي آمن (الهاتف فيه كل البيانات). حيدو من بعد ما تفعّل الحسابات الجديدة. <button class="btn-ghost" data-act="legacy-del">🗑 حذف الرمز القديم</button></div>';
+  h += '<div style="margin:8px 0;padding:8px;background:#eef6ff;border-radius:8px">📋 <b>قواعد Firebase الجاهزة</b> (فيها UID ديالك) <button class="btn-primary" data-act="copyrules" style="margin-top:6px;width:100%">📋 نسخ القواعد</button>'
+    + '<div style="color:#555;margin-top:4px">Firebase ← Realtime Database ← Rules ← مسح كلشي ← لصق ← Publish. (مرة وحدة فقط)</div></div>';
+  h += '<div id="ecMsg" style="margin:4px 0"></div><div id="ecList">⏳ ...</div><div id="ecForm"></div>';
+  var l = jget(K.log, []); if(l.length) h += '<details style="margin-top:6px"><summary>آخر العمليات</summary><div dir="rtl" style="max-height:120px;overflow:auto">'+l.map(esc).join('<br>')+'</div></details>';
+  box.innerHTML = h;
+  try{
+    var users = await listEmployees(), ids = Object.keys(users), lh = '';
+    lh += '<div style="margin-top:6px"><b>الموظفون ('+ids.length+')</b></div>';
+    ids.forEach(function(uid){ var u = users[uid] || {};
+      lh += '<div style="border:1px solid var(--line);border-radius:10px;padding:6px 8px;margin:4px 0"><div>'+(u.active?'✅':'⛔')+' <b>'+esc(u.name)+'</b> <span dir="ltr" style="color:#666">'+esc(u.email)+'</span></div>'
+        + '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px"><button class="btn-ghost" data-act="edit" data-uid="'+uid+'">✏️ تعديل</button><button class="btn-ghost" data-act="toggle" data-uid="'+uid+'" data-on="'+(u.active?1:0)+'">'+(u.active?'⏸ توقيف':'▶️ تفعيل')+'</button><button class="btn-ghost" data-act="reset" data-uid="'+uid+'" data-email="'+esc(u.email)+'">🔑 إعادة كلمة السر</button></div></div>';
+    });
+    lh += '<button class="btn-primary" data-act="new" style="margin-top:6px;width:100%">➕ إضافة موظف</button>';
+    document.getElementById('ecList').innerHTML = lh; box.__users = users;
+  }catch(e){ document.getElementById('ecList').innerHTML = '<span style="color:#b00020">'+esc(arErr(e))+'</span>'+(e.status===401?'<div>انشر قواعد Firebase (emp_v1) وحط UID المدير فيها.</div>':''); }
+}
+function showForm(uid, u){
+  editing = uid || null; u = u || {perms:{}};
+  var f = '<div style="border:1px solid var(--line);border-radius:10px;padding:8px;margin-top:6px"><b>'+(uid?'تعديل موظف':'موظف جديد')+'</b>'
+    + '<input id="efName" placeholder="الاسم" value="'+esc(u.name||'')+'" style="width:100%;margin:6px 0">'
+    + (uid ? '<div dir="ltr" style="color:#666;margin-bottom:6px">'+esc(u.email)+'</div>'
+           : '<input id="efEmail" type="email" dir="ltr" placeholder="الإيميل" style="width:100%;margin-bottom:6px"><input id="efPw" type="text" dir="ltr" placeholder="كلمة سر مؤقتة (6+)" style="width:100%;margin-bottom:6px">')
+    + '<div style="margin:4px 0"><b>شنو يشوف:</b></div>' + SEC_IDS.map(function(s){ return permSelect('ef_', (u.perms||{})[s]||'', s); }).join('')
+    + '<label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="efOwn"'+(u.expOwn?' checked':'')+'> المصاريف: يشوف غير لي سجّلهم هو</label>'
+    + '<div style="display:flex;gap:6px;margin-top:8px"><button class="btn-primary" data-act="save" style="flex:2">💾 حفظ</button><button class="btn-ghost" data-act="cancel" style="flex:1">إلغاء</button></div></div>';
+  document.getElementById('ecForm').innerHTML = f;
+}
+function readPerms(){ var P = {}; SEC_IDS.forEach(function(s){ var v = document.getElementById('ef_'+s).value; if(v) P[s] = v; }); return P; }
+async function panelClick(ev){
+  var b = ev.target.closest('[data-act]'); if(!b) return; var act = b.dataset.act, msg = function(t, ok){ var m = document.getElementById('ecMsg'); if(m){ m.style.color = ok ? '#1b7f3b' : '#b00020'; m.textContent = t; } };
+  try{
+    if(act === 'savekey'){ var v = document.getElementById('ecKey').value.trim(); if(v){ lsSet(K.apikey, v); renderPanel(); } }
+    else if(act === 'admin-login' || act === 'admin-create'){
+      var em = document.getElementById('ecAdmEmail').value.trim(), pw = document.getElementById('ecAdmPw').value; if(!em || !pw){ msg('عمّر الإيميل وكلمة السر'); return; }
+      msg('⏳ ...', true); var r = await adminConnect(em, pw, act === 'admin-create'); lsSet(K.hub, '1'); await renderPanel();
+      if(!r.authorized){ var m2 = document.getElementById('ecMsg'); if(m2){ m2.style.color = '#b00020'; m2.textContent = 'تم الدخول. دابا انسخ UID فوق وحطو فقواعد Firebase ثم انشرها، وعاود حدّث.'; } }
+    }
+    else if(act === 'admin-out'){ if(confirm('تقطع الربط مع حساب المدير على هاد الجهاز؟')){ lsDel(K.adm); lsDel(K.hub); renderPanel(); } }
+    else if(act === 'legacy-del'){ if(confirm('حذف رمز الموظف القديم؟')){ await EMP.clear(); renderPanel(); } }
+    else if(act === 'copyrules'){
+      var rt = rulesText(admSess().uid), copied = false;
+      try{ await navigator.clipboard.writeText(rt); copied = true; }catch(e){}
+      if(copied) msg('✅ تنسخات القواعد. دابا الصقها فـ Firebase ← Rules ← Publish.', true);
+      else{ document.getElementById('ecForm').innerHTML = '<div style="margin-top:6px">اضغط مطولاً على النص ← تحديد الكل ← نسخ:</div><textarea id="ecRules" readonly dir="ltr" style="width:100%;height:170px;font-size:11px"></textarea>';
+        var ta = document.getElementById('ecRules'); ta.value = rt; ta.focus(); ta.select(); }
+    }
+    else if(act === 'publish'){ msg('⏳ ...', true); await publishAll(true); msg('✅ تم النشر', true); }
+    else if(act === 'inbox'){ msg('⏳ ...', true); var n = await processInbox(); msg('✅ عمليات معالجة: ' + n, true); renderPanel(); }
+    else if(act === 'new'){ showForm(null, null); }
+    else if(act === 'edit'){ var users = document.getElementById('ecBody').__users || {}; showForm(b.dataset.uid, users[b.dataset.uid]); }
+    else if(act === 'cancel'){ document.getElementById('ecForm').innerHTML = ''; }
+    else if(act === 'toggle'){ await updateEmployee(b.dataset.uid, {active: b.dataset.on !== '1'}); renderPanel(); }
+    else if(act === 'reset'){ await resetPassword(b.dataset.email); msg('✅ تصيفط رابط تغيير كلمة السر ل ' + b.dataset.email, true); }
+    else if(act === 'save'){
+      var name = document.getElementById('efName').value.trim(), P = readPerms(), own = document.getElementById('efOwn').checked;
+      if(!name){ msg('الاسم ناقص'); return; } if(!Object.keys(P).length){ msg('اختار قسم واحد على الأقل'); return; }
+      msg('⏳ ...', true);
+      if(editing){ await updateEmployee(editing, {name: name, perms: P, expOwn: own}); }
+      else{
+        var email = document.getElementById('efEmail').value.trim(), pw2 = document.getElementById('efPw').value;
+        if(!email || pw2.length < 6){ msg('الإيميل ناقص أو كلمة السر أقل من 6'); return; }
+        await createEmployee({name: name, email: email, password: pw2, perms: P, expOwn: own});
+      }
+      editing = null; renderPanel();
+    }
+  }catch(e){ console.error(e); msg('❌ ' + arErr(e)); }
+}
+function mountPanel(){
+  try{
+    var modal = document.querySelector('#modalBackdrop .modal'); if(!modal || document.getElementById('empCloudBox')) return;
+    var anchor = document.getElementById('empPinBox');
+    if(anchor){ anchor.style.display = 'none'; anchor.insertAdjacentHTML('afterend', panelHtml()); }
+    else modal.insertAdjacentHTML('beforeend', panelHtml());
+    document.getElementById('empCloudBox').addEventListener('change', function(ev){ if(ev.target && ev.target.id === 'ecHub'){ lsSet(K.hub, ev.target.checked ? '1' : '0'); if(ev.target.checked) startHubLoop(); } });
+    document.getElementById('empCloudBox').addEventListener('click', panelClick);
+    var bd = document.getElementById('modalBackdrop');
+    new MutationObserver(function(){ if(bd.classList.contains('show')) renderPanel(); }).observe(bd, {attributes:true, attributeFilter:['class']});
+  }catch(e){ console.error(e); }
+}
+
+/* =====================  الربط مع التطبيق الأصلي (بلا تعديل فمنطقو)  ===================== */
+function wrap(name, make){ try{ if(typeof G[name] === 'function'){ var orig = G[name]; G[name] = make(orig); } }catch(e){ console.error('wrap '+name, e); } }
+wrap('unlockApp', function(orig){ return function(){
+  onUnlock();
+  var r = orig.apply(this, arguments);
+  try{ if(empActive()){ mountPill(); try{ applyEmpUi(); }catch(e){} startEmpLoop(); } else if(isHub()) startHubLoop(); }catch(e){ console.error(e); }
+  return r; }; });
+wrap('applyRolePermissions', function(orig){ return function(){
+  var r = orig.apply(this, arguments);
+  try{ if(empActive()) applyEmpUi(); }catch(e){ console.error(e); }
+  return r; }; });
+wrap('scheduleCloudSync', function(orig){ return function(){
+  if(empActive()){ try{ empChanged(); }catch(e){} return; }
+  var r = orig.apply(this, arguments);
+  try{ if(isHub()) hubChanged(); }catch(e){}
+  return r; }; });
+['cloudPush','cloudPull','autoRestoreFromCloud','vaultSave'].forEach(function(n){ wrap(n, function(orig){ return function(){
+  if(empActive()) return Promise.resolve();       // جهاز الموظف عمرو كيتواصل مع نسخة المدير الكاملة
+  return orig.apply(this, arguments); }; }); });
+
+/* CSS صغير */
+try{
+  var st = document.createElement('style');
+  st.textContent = '.emp-ro:before{content:"👁️ مشاهدة فقط — أي تعديل محلي ما غادي يتحفظش";display:block;font-size:12px;color:#8a6d00;background:#fff8e1;border-radius:8px;padding:6px 10px;margin:6px 0}'
+    + '.emp-ro input,.emp-ro select,.emp-ro textarea,.emp-ro .btn-primary{pointer-events:none;opacity:.55}';
+  document.head.appendChild(st);
+}catch(e){}
+try{ injectLockLink(); mountPanel(); }catch(e){ console.error(e); }
+
+/* واجهة للاختبار */
+G.EMPCLOUD = {SEC: SEC, K: K, buildFeed: buildFeed, publishAll: publishAll, processInbox: processInbox, syncEmp: syncEmp,
+  adminConnect: adminConnect, createEmployee: createEmployee, updateEmployee: updateEmployee, listEmployees: listEmployees,
+  empLogin: empLogin, rulesText: rulesText, onUnlock: onUnlock, wipeEmployeeData: wipeEmployeeData, empActive: empActive, isHub: isHub, applyOp: applyOp, h32: h32};
+})();
+
 </script>
 </body>
 </html>
