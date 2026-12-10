@@ -1,8 +1,8 @@
 /* يونس | ALIOUA BTP — Service Worker
    الهدف: التطبيق يفتح حتى بلا إنترنت، ويتحدّث لوحدو ملي كاين اتصال.
    ما كيخزّن أبداً: Firebase، مفاتيح/طلبات الذكاء الاصطناعي، أي POST. */
-const VERSION = 'yunus-2026-12-05a';
-const CORE = ['./', './index.html', './manifest.json', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png'];
+const VERSION = 'yunus-2026-12-09a';
+const CORE = ['./', './index.html', './manifest.json', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './vendor/pptxgen.bundle.js'];
 const CDN_HOSTS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', e => {

@@ -2474,7 +2474,45 @@ const AUDIT = (function(){
   };
 })();
 const _lsSetItem = LS.setItem.bind(LS);
-LS.setItem = function(k, v){ if(AUDIT.handle(k, v) === false) return; _lsSetItem(k, v); };
+/* ===== شواهد الحذف + عدّاد العناصر (حماية من فقدان البيانات) =====
+   القاعدة: غياب عنصر ≠ حذفو. الحذف كيتسجّل صراحةً (tombstone) وكيتزامن؛ بلاه المزامنة كترجّع العنصر ماشي كتمسحو. */
+const TOMB_KEY = 'alioua_btp_tombstones', COUNTS_KEY = 'alioua_btp_counts_v1';
+const TOMB_SKIP = new Set([AUDIT_KEY, TRASH_KEY, 'alioua_btp_chat_history', TOMB_KEY]);
+window.__savedCountsAtBoot = (function(){ try{ return JSON.parse(window.localStorage.getItem(COUNTS_KEY) || '{}') || {}; }catch(e){ return {}; } })();
+const _counts = Object.assign({}, window.__savedCountsAtBoot); let _countsTimer = null;
+const _tIdOf = it => (it && typeof it === 'object' && !Array.isArray(it)) ? ((it.id !== undefined && it.id !== null) ? 'o:' + it.id : null) : ((typeof it === 'string' || typeof it === 'number') ? 'p:' + it : null);
+function _tombLoad(){ try{ const o = JSON.parse(LS.getItem(TOMB_KEY) || '{}'); return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {}; }catch(e){ return {}; } }
+function _tombSave(t){
+  try{
+    const ks = Object.keys(t), lim = Date.now() - 400*24*3600*1000;
+    if(ks.length > 6000 || ks.some(k=> t[k] < lim)){ ks.sort((a,b)=> t[b]-t[a]).slice(5000).forEach(k=> delete t[k]); Object.keys(t).forEach(k=>{ if(t[k] < lim) delete t[k]; }); }
+    _lsSetItem(TOMB_KEY, JSON.stringify(t));
+  }catch(e){ console.error('tombstones', e); }
+}
+function _tombRecord(k, oldStr, newStr){
+  try{
+    if(AUDIT.bypassing || TOMB_SKIP.has(k) || typeof oldStr !== 'string' || typeof newStr !== 'string') return;
+    if(oldStr.charCodeAt(0) !== 91 || newStr.charCodeAt(0) !== 91 || oldStr === newStr) return;
+    const o = JSON.parse(oldStr), n = JSON.parse(newStr); if(!Array.isArray(o) || !Array.isArray(n)) return;
+    const have = new Set(); n.forEach(it=>{ const i = _tIdOf(it); if(i) have.add(i); });
+    let t = null;
+    o.forEach(it=>{ const i = _tIdOf(it); if(i && !have.has(i)){ if(!t) t = _tombLoad(); t[k + '|' + i] = Date.now(); } });
+    if(t) _tombSave(t);
+  }catch(e){}
+}
+function _trackCount(k, v){
+  try{
+    if(typeof k !== 'string' || !k.startsWith('alioua_btp_') || TOMB_SKIP.has(k) || typeof v !== 'string' || v.charCodeAt(0) !== 91) return;
+    const a = JSON.parse(v); if(!Array.isArray(a)) return;
+    _counts[k] = a.length; clearTimeout(_countsTimer);
+    _countsTimer = setTimeout(()=>{ try{ window.localStorage.setItem(COUNTS_KEY, JSON.stringify(_counts)); }catch(e){} }, 1200);
+  }catch(e){}
+}
+LS.setItem = function(k, v){
+  if(AUDIT.handle(k, v) === false) return;
+  if(k !== TOMB_KEY && !AUDIT.bypassing){ let old = null; try{ old = LS.getItem(k); }catch(e){} _tombRecord(k, old, v); }
+  _lsSetItem(k, v); _trackCount(k, v);
+};
 
 
 const STORAGE_KEY = 'alioua_btp_api_key';
@@ -4332,6 +4370,7 @@ const SYSTEM_PROMPT = `أنت "يونس"، المساعد الشخصي والم�
 \`\`\`report
 {"title":"...","columns":["..."],"rows":[["..."]],"summary":"...","formats":["excel","pdf"]}
 \`\`\`
+- **عرض تقديمي PowerPoint (.pptx)** (كلما طلب المدير "عرض تقديمي" ولا "PowerPoint" ولا "présentation" ولا شرائح لاجتماع): جاوب بجملة قصيرة ثم كتلة وحدة فقط، والتطبيق كيحولها لملف PPTX احترافي (شعار الشركة، ألوان، رسوم أصلية) كيتحمل بزر. ما تقولش بلي ما تقدرش. القواعد: من 8 إلى 14 شريحة، شريحة = فكرة وحدة، من 3 إلى 5 نقط قصيرة (أقل من 14 كلمة للنقطة)، نص العرض بالعربية الفصحى المبسطة (ماشي الدارجة) إلا طلب لغة أخرى مع "lang":"ar" أو "fr" أو "en". ابدا بجدول الأعمال وسالي بالقرارات والخطوات الجاية. استعمل الأرقام الحقيقية ديال الشركة من البيانات المتوفرة وما تخترعش أرقام (إلا ناقص رقم سول المدير). أنواع الشرائح (type): section {title,subtitle}، bullets {title,bullets:[...]}، two_columns {title,left:{heading,bullets},right:{heading,bullets}}، table {title,columns:[...],rows:[[...]]} (8 صفوف كحد أقصى)، chart {title,chart:"bar|line|pie|doughnut",labels:[...],series:[{name,values:[...]}],unit:"DH"}، kpis {title,items:[{label,value,note}]} (3 إلى 4)، timeline {title,steps:[{label,date,text}]} (3 إلى 6). زيد "notes" (ملاحظات المتحدث) فكل شريحة. شريحة العنوان والختام كيتصاوبو أوتوماتيكيا من "title" و"subtitle". الصيغة: \`\`\`pptx\n{"title":"...","subtitle":"...","lang":"ar","slides":[{"type":"bullets","title":"...","bullets":["..."],"notes":"..."}]}\n\`\`\`
 - **عرض سعر (DEVIS)** (كلما طلب عرض سعر/devis لزبون: إلا ما حدّدش الزبون سولو "لأي زبون؟" وذكّرو بأسماء العملاء المسجلين، وسولو على العنوان (Adresse) وعنوان الأشغال والبنود إلا كانو ناقصين. ما تخترعش الأثمنة ولا الكميات. الرقم التسلسلي (Dev NN/YY) والتاريخ والشعار والصيغة كيتحسبو أوتوماتيكيًا من حاسبة عرض السعر ديال قسم التسويق، فما تكتبهمش. كتب البنود بالفرنسية فـ d (Désignation) والوحدة فـ u: ENS أو M2 أو M3 أو ML أو U أو KG. الألوان (اختيارية، غير إلا طلبها المستخدم): زيد فالبند حقل bg باللون (hex مثل #fde68a، أو اسم لون بالفرنسية: rouge، orange، jaune، vert، cyan، bleu، bleu marine، violet، rose، gris، marron، noir، blanc). باش تدير عنوان LOT زيد lot:true فالبند بلا u ولا q ولا p، و d هو عنوان الـ LOT (مثال: LOT 1 : GROS ŒUVRE). ما تخترعش ألوان ماطلبهاش المستخدم. إلا كان عندك الزبون والبنود والأثمنة عمّر الكتلة، وزيد جملة وحدة غير باش تقول إن المعاينة قبل التحميل):
 \`\`\`devis
 {"clientName":"...","clientAddr":"...","title":"TRAVAUX DE ...","items":[{"d":"...","u":"ENS","q":1,"p":0}],"tvaRate":20,"date":"YYYY-MM-DD"}
@@ -7425,7 +7464,8 @@ async function autoRestoreFromCloud(pin){
       const v = await vaultLoad(pin);
       if(v && syncCodeStrong(v.code)){ safeSetItem(SYNC_CODE_KEY, v.code); if(v.url) safeSetItem(FB_DBURL_KEY, v.url); }
     }
-    if(!syncCodeStrong(getSyncCode())){
+    if(!syncCodeStrong(getSyncCode()) && typeof window.__offerVaultRecovery === 'function'){ let rv = null; try{ rv = await window.__offerVaultRecovery(pin); }catch(e){ console.error(e); } if(rv === 'done') return; }
+if(!syncCodeStrong(getSyncCode())){
       let last = 0; try{ last = +(window.localStorage.getItem('yunus_restore_skip') || 0); }catch(e){}
       if(Date.now() - last < 12*3600*1000) return;   // ما نعاودش نسول قبل 12 ساعة
       const c = (prompt('☁️ المخزن المحلي فارغ. دخل رمز المزامنة (مرة وحدة فقط) باش نسترجع بياناتك من السحابة. إلا بغيتي تتجاهل، ضغط إلغاء.') || '').trim();
@@ -7612,57 +7652,77 @@ const SYNCMERGE = (function(){
   function computeBase(data){ const b = {}; keysOf(data).forEach(k=>{ const v = data[k]; if(v === null || v === undefined) return; const l = asList(v), m = {}; if(l) l.a.forEach((it,i)=>{ m[l.ids[i]] = ih(it); }); else m['*'] = hash(String(v)); b[k] = m; }); return b; }
   function sig(b){ return hash(JSON.stringify(Object.keys(b || {}).sort().map(k=> [k, Object.keys(b[k]).sort().map(i=> [i, b[k][i]])]))); }
   function unionAudit(lv, rv){ try{ const m = new Map(); JSON.parse(lv).concat(JSON.parse(rv)).forEach(e=> m.set(JSON.stringify(e), e)); return JSON.stringify(Array.from(m.values()).sort((x,y)=> ((x && x.t)||0) - ((y && y.t)||0)).slice(-400)); }catch(e){ return lv; } }
-  function mergeList(ll, rl, b, k, st){
-    const lm = new Map(ll.ids.map((id,i)=> [id, ll.a[i]])), seen = new Set(), out = [];
-    rl.ids.forEach((id,i)=>{
-      const r = rl.a[i]; seen.add(id);
-      const hr = ih(r), hb = b ? b[id] : undefined;
-      if(!lm.has(id)){
-        if(hb === undefined) out.push(r);                       // عنصر جديد من الجهاز الآخر
-        else if(hb === hr) st.dropped++;                        // تمسح محليًا والآخر ما عدّلوش
-        else{ out.push(r); st.conflicts.push({k, id, remote: JSON.stringify(r)}); }   // تمسح هنا وتعدّل هناك: نبقيو (ما نضيعو والو)
-      }else{
-        const l = lm.get(id), hl = ih(l);
-        if(hl === hr) out.push(l);
-        else if(hb !== undefined && hb === hl) out.push(r);     // تعدّل غير هناك
-        else if(hb !== undefined && hb === hr) out.push(l);     // تعدّل غير هنا
-        else{ out.push(l); st.conflicts.push({k, id, remote: JSON.stringify(r)}); }   // تعدّل فالجهازين
-      }
-    });
-    ll.ids.forEach((id,i)=>{
-      if(seen.has(id)) return;
-      const l = ll.a[i], hb = b ? b[id] : undefined;
-      if(hb === undefined) out.push(l);                         // عنصر جديد محليًا
-      else if(hb === ih(l)) st.dropped++;                       // تمسح هناك وما تعدّلش هنا
-      else out.push(l);                                         // تمسح هناك وتعدّل هنا: نبقيو
-    });
-    return out;
-  }
-  function merge(local, remote, stored){
-    const out = {}, delta = {}, st = {dropped:0, conflicts:[]}, heavy = [], base = stored || {};
-    new Set(keysOf(local).concat(keysOf(remote))).forEach(k=>{
-      const lv = local[k], rv = remote[k]; let v;
-      if(rv === undefined || rv === null) v = lv;
-      else if(lv === undefined || lv === null) v = rv;
-      else if(lv === rv) v = lv;
-      else if(k === AUDIT_KEY) v = unionAudit(lv, rv);
-      else{
-        const ll = asList(lv), rl = asList(rv);
-        if(ll && rl){
-          const s0 = st.dropped; v = JSON.stringify(mergeList(ll, rl, base[k], k, st));
-          const d = st.dropped - s0, n = base[k] ? Object.keys(base[k]).length : 0;
-          if(d >= 5 && d >= n * 0.5) heavy.push({k, dropped: d, of: n});   // حذف جماعي مشبوه: نوقفو ونسولو
-        }else{
-          const b = base[k] && base[k]['*'];
-          v = (b !== undefined && b === hash(String(lv))) ? rv : lv;       // قيمة وحدة: الجهة اللي تبدلات هي اللي كتفوز
-        }
-      }
-      if(v !== undefined && v !== null){ out[k] = v; if(v !== lv) delta[k] = v; }
-    });
-    Object.keys(local).forEach(k=>{ if(!(k in out)) out[k] = local[k]; });
-    return {data: out, delta, conflicts: st.conflicts, heavy};
-  }
-  return {merge, computeBase, sig};
+  const TOMB = 'alioua_btp_tombstones'; let curTomb = {};
+function parseTomb(x){ try{ const o = JSON.parse(x); return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {}; }catch(e){ return {}; } }
+function unionTomb(lv, rv){ const a = parseTomb(lv), b = parseTomb(rv), o = Object.assign({}, a); Object.keys(b).forEach(k=>{ if(!(k in o) || (b[k]||0) > (o[k]||0)) o[k] = b[k]; }); return JSON.stringify(o); }
+function mergeList(ll, rl, b, k, st){
+const lm = new Map(ll.ids.map((id,i)=> [id, ll.a[i]])), seen = new Set(), out = [];
+rl.ids.forEach((id,i)=>{
+const r = rl.a[i]; seen.add(id);
+const hr = ih(r), hb = b ? b[id] : undefined;
+if(!lm.has(id)){
+if(hb === undefined) out.push(r); // عنصر جديد من الجهاز الآخر
+else if(hb === hr){ if(curTomb[k + '|' + id]) st.dropped++; else { out.push(r); st.restored++; } } // تمسح محليًا صراحةً؟ نحذفو. غايب بلا شاهد حذف = فقدان محلي: نرجعو
+else{ out.push(r); st.conflicts.push({k, id, remote: JSON.stringify(r)}); } // تمسح هنا وتعدّل هناك: نبقيو (ما نضيعو والو)
+}else{
+const l = lm.get(id), hl = ih(l);
+if(hl === hr) out.push(l);
+else if(hb !== undefined && hb === hl) out.push(r); // تعدّل غير هناك
+else if(hb !== undefined && hb === hr) out.push(l); // تعدّل غير هنا
+else{ out.push(l); st.conflicts.push({k, id, remote: JSON.stringify(r)}); } // تعدّل فالجهازين
+}
+});
+ll.ids.forEach((id,i)=>{
+if(seen.has(id)) return;
+const l = ll.a[i], hb = b ? b[id] : undefined;
+if(hb === undefined) out.push(l); // عنصر جديد محليًا
+else if(hb === ih(l)){ if(curTomb[k + '|' + id]) st.dropped++; else { out.push(l); st.healed++; } } // تمسح هناك صراحةً؟ نحذفو. السحابة ناقصة بلا شاهد: نبقيو ونصلحو السحابة
+else out.push(l); // تمسح هناك وتعدّل هنا: نبقيو
+});
+return out;
+}
+function merge(local, remote, stored){
+const out = {}, delta = {}, st = {dropped:0, conflicts:[], restored:0, healed:0}, heavy = [], base = stored || {};
+curTomb = parseTomb(unionTomb(local[TOMB], remote[TOMB]));
+new Set(keysOf(local).concat(keysOf(remote))).forEach(k=>{
+const lv = local[k], rv = remote[k]; let v;
+if(rv === undefined || rv === null) v = lv;
+else if(lv === undefined || lv === null) v = rv;
+else if(lv === rv) v = lv;
+else if(k === TOMB) v = unionTomb(lv, rv);
+else if(k === AUDIT_KEY) v = unionAudit(lv, rv);
+else{
+const ll = asList(lv), rl = asList(rv);
+if(ll && rl){
+const s0 = st.dropped; v = JSON.stringify(mergeList(ll, rl, base[k], k, st));
+const d = st.dropped - s0, n = base[k] ? Object.keys(base[k]).length : 0;
+if(d >= 5 && d >= n * 0.5) heavy.push({k, dropped: d, of: n}); // حذف جماعي مشبوه: نوقفو ونسولو
+}else{
+const b = base[k] && base[k]['*'];
+v = (b !== undefined && b === hash(String(lv))) ? rv : lv; // قيمة وحدة: الجهة اللي تبدلات هي اللي كتفوز
+}
+}
+if(v !== undefined && v !== null){ out[k] = v; if(v !== lv) delta[k] = v; }
+});
+Object.keys(local).forEach(k=>{ if(!(k in out)) out[k] = local[k]; });
+return {data: out, delta, conflicts: st.conflicts, heavy, restored: st.restored, healed: st.healed};
+}
+/* استرجاع المفقود فقط: كنزيدو من السحابة غير لي ناقص محليًا (بلا شاهد حذف)، وما كنمسحو والو */
+function restoreMissing(local, remote){
+const tomb = parseTomb(unionTomb(local[TOMB], remote[TOMB])), delta = {}, report = [];
+keysOf(remote).forEach(k=>{
+if(k === TOMB || k === AUDIT_KEY) return;
+const rv = remote[k]; if(rv === undefined || rv === null) return;
+const lv = local[k];
+if(lv === undefined || lv === null || lv === ''){ delta[k] = rv; report.push({k, n: 'all'}); return; }
+const ll = asList(lv), rl = asList(rv); if(!ll || !rl) return;
+const have = new Set(ll.ids), add = [];
+rl.ids.forEach((id,i)=>{ if(!have.has(id) && !tomb[k + '|' + id]) add.push(rl.a[i]); });
+if(add.length){ delta[k] = JSON.stringify(ll.a.concat(add)); report.push({k, n: add.length}); }
+});
+return {delta, report};
+}
+return {merge, computeBase, sig, restoreMissing};
 })();
 function _syncNotifyConflicts(list){
   if(!list || !list.length) return;
@@ -7731,6 +7791,34 @@ async function cloudPush(onStatus, opts){
   }
 }
 
+async function healMissingFromCloud(){
+  if(!cloudConfigured()) return {ok:false, why:'cloud'};
+  const dbUrl = getFirebaseDbUrl(), code = getSyncCode();
+  const res = await fetch(`${dbUrl}/${await syncPath(code)}.json`); if(!res.ok) return {ok:false, why:'http'};
+  let data = await res.json(); if(!data || !data.ct) return {ok:false, why:'nodata'};
+  data = await syncDecrypt(data, code);
+  const m = SYNCMERGE.restoreMissing(collectAllAppData(), data);
+  if(!Object.keys(m.delta).length) return {ok:true, report:[]};
+  try{ makeHardBackup('pre-heal'); }catch(e){}
+  applyCloudData(m.delta);
+  return {ok:true, report:m.report};
+}
+function detectLoss(){
+  const saved = window.__savedCountsAtBoot || {}, loss = [];
+  Object.keys(saved).forEach(k=>{
+    let cur = 0; try{ const a = JSON.parse(LS.getItem(k) || '[]'); cur = Array.isArray(a) ? a.length : 0; }catch(e){}
+    const was = saved[k]; if(was - cur >= 3 && cur <= was * 0.7) loss.push({k, was, now: cur});
+  });
+  return loss;
+}
+async function offerHealIfLoss(){
+  const loss = detectLoss(); if(!loss.length) return;
+  const txt = loss.slice(0, 6).map(x=> '• ' + x.k.replace('alioua_btp_', '') + ': ' + x.was + ' ← ' + x.now).join('\n');
+  if(!cloudConfigured()){ alert('⚠️ لقيت فقدان فالبيانات المحلية (كان ← دابا):\n' + txt + '\n\nما كاينش ربط سحابي باش نسترجعو. ربط المزامنة ثم "استرجاع".'); return; }
+  if(!confirm('⚠️ لقيت فقدان فالبيانات المحلية (كان ← دابا):\n' + txt + '\n\nنسترجع المفقود من السحابة؟ (كنزيد غير الناقص، وما كنمسح والو)')) return;
+  const r = await healMissingFromCloud();
+  alert(r.ok ? (r.report.length ? '✅ تسترجع: ' + r.report.map(x=> x.k.replace('alioua_btp_', '') + ' (+' + x.n + ')').join('، ') : 'ℹ️ السحابة ما فيها حتى حاجة زايدة.') : '❌ ما قدرتش نسترجع من السحابة.');
+}
 function updateLastSyncDisplay(){
   const el = document.getElementById('lastSyncDisplay');
   if(!el) return;
@@ -7743,8 +7831,8 @@ function updateLastSyncDisplay(){
 
 let cloudSyncTimer = null;
 let cloudSyncFirstPendingAt = null; // أول لحظة صار فيها تعديل معلق، باش نضمنو سقف زمني أقصى للرفع
-const CLOUD_SYNC_DEBOUNCE_MS = 12000;
-const CLOUD_SYNC_MAX_WAIT_MS = 45000;
+const CLOUD_SYNC_DEBOUNCE_MS = 3000;
+const CLOUD_SYNC_MAX_WAIT_MS = 15000;
 
 // ---- حماية جذرية من فقدان البيانات: تتبع صريح لأي تعديل محلي لم يُؤكَّد رفعه بنجاح بعد.
 // هاد العلم كيبقى true حتى ينجح الرفع فعليًا (ماشي مجرد ما تتم "محاولة" الرفع) —
@@ -9476,6 +9564,7 @@ function speakViaGoogleTTS(text, onStatus){
       .replace(/```memoire[\s\S]*?```/g, ' ')
       .replace(/```gantt[\s\S]*?```/g, ' فيه جدول زمني Gantt بالرد. ')
       .replace(/```metre[\s\S]*?```/g, ' فيه جدول متري بالرد. ')
+      .replace(/```pptx[\s\S]*?```/g, ' فيه عرض تقديمي PowerPoint بالرد. ')
       .replace(/```image:[\s\S]*?```/g, ' فيه صورة بالرد. ')
       .replace(/```image:.+/g, ' فيه صورة بالرد. ')
       .replace(/^\s*\|.*\|\s*$/gm, '')
@@ -9689,8 +9778,8 @@ async function tryUnlock(pin, role){
     let empty = false; try{ empty = dataScore(collectAllAppData()) === 0; }catch(e){}
     let hasVault = false; try{ hasVault = !!window.localStorage.getItem(VAULT_KEY); }catch(e){}
     // نسترجع فقط ملي كاين مسح حقيقي (كانت بيانات وتمسحات) أو كاين رمز محفوظ؛ الاستعمال الأول ما كيسولش
-    if(unlockStatus === 'empty' || (empty && hasVault)){ await autoRestoreFromCloud(SESSION_PIN); }
-    else{ vaultSave(SESSION_PIN); }
+    if(unlockStatus === 'empty' || (empty && (hasVault || unlockStatus === 'migrated'))){ await autoRestoreFromCloud(SESSION_PIN); }
+else{ vaultSave(SESSION_PIN); if(currentRole !== 'employee'){ try{ await offerHealIfLoss(); }catch(e){ console.error(e); } } }
   }
   return true;
 }
@@ -12299,22 +12388,30 @@ function generateSupplierStatementPdf(sup){
   }else{
     drawTableHeader();
     bodyRows.forEach((r, idx)=>{
-      ensureSpace(rowH);
-      if(idx % 2 === 1){
-        doc.setFillColor(240,240,240);
-        doc.rect(marginL, y, marginR-marginL, rowH, 'F');
-      }
-      doc.setDrawColor(210,210,210);
-      doc.rect(marginL, y, marginR-marginL, rowH);
-      const values = {date:r[0], type:r[1], desc:r[2], debit:r[3], credit:r[4], balance:r[5]};
-      cols.forEach(col=>{
-        const text = values[col.key] || '';
-        if(text){
-          docTextSmart(doc, String(text), col.x2 - 2, y + rowH/2 + 1.3, {fontSize:8, align:'right', jsAlign:'right'});
-        }
-      });
-      y += rowH;
-    });
+// البيان طويل (مثلا مواصفات مادة بالفرنسية): كنقطعوه على أسطر داخل عمودو، وكنكبّرو ارتفاع السطر بدل ما يتراكب على الأرقام
+const descText = String(r[2] || ''), descW = (cols[2].x2 - cols[3].x2) - 4, descFontMM = 8 * 0.352778, descLH = descFontMM * 1.45;
+let nLines = 1;
+if(descText){
+if(containsArabic(descText)) nLines = wrapArabicLines(descText, false, descFontMM, descW).length;
+else { doc.setFont('helvetica','normal'); doc.setFontSize(8); nLines = doc.splitTextToSize(descText, descW).length; }
+}
+const h = Math.max(rowH, nLines * descLH + 3);
+ensureSpace(h);
+if(idx % 2 === 1){
+doc.setFillColor(240,240,240);
+doc.rect(marginL, y, marginR-marginL, h, 'F');
+}
+doc.setDrawColor(210,210,210);
+doc.rect(marginL, y, marginR-marginL, h);
+const values = {date:r[0], type:r[1], desc:r[2], debit:r[3], credit:r[4], balance:r[5]};
+cols.forEach(col=>{
+const text = values[col.key] || '';
+if(!text) return;
+if(col.key === 'desc') pdfParagraph(doc, String(text), col.x2 - 2, y + 1.5, descW, {fontPt: 8});
+else docTextSmart(doc, String(text), col.x2 - 2, y + h/2 + 1.3, {fontSize:8, align:'right', jsAlign:'right'});
+});
+y += h;
+});
     y += 10;
   }
 
@@ -15378,7 +15475,7 @@ function buildShareBtn(blob){
 
 /* ---------- بدء التشغيل ---------- */
 // بصمة النسخة: باش تعرف شمن نسخة محملة فالتطبيق
-try{ const _v = document.createElement('div'); _v.textContent = 'نسخة 05-12-2026 (جاهزة للعمل)'; _v.style.cssText = 'position:fixed; left:8px; bottom:4px; font-size:10px; opacity:.5; color:#999; z-index:99998; pointer-events:none;'; document.body.appendChild(_v); }catch(e){}
+try{ const _v = document.createElement('div'); _v.textContent = 'نسخة 09-12-2026 (عروض PowerPoint)'; _v.style.cssText = 'position:fixed; left:8px; bottom:4px; font-size:10px; opacity:.5; color:#999; z-index:99998; pointer-events:none;'; document.body.appendChild(_v); }catch(e){}
 
 if('serviceWorker' in navigator){
   window.addEventListener('load', ()=>{
@@ -15386,7 +15483,7 @@ if('serviceWorker' in navigator){
   });
   // تنظيف لمرة واحدة: يمسح النسخ القديمة المخزّنة ثم يعيد التحميل
   try{
-    const BUILD='ready-2026-12-05a';
+    const BUILD='deck-2026-12-09a';
     if(LS.getItem('alioua_build') !== BUILD){
       LS.setItem('alioua_build', BUILD);
       try{ LS.removeItem('alioua_btp_cerebras_key'); }catch(e){}
@@ -16178,6 +16275,418 @@ const SITE_AGENT = (function(){
 })();
 </script>
 
+<script>
+/* جسر Android الأصلي: كيخدم غير داخل APK (Capacitor). فالمتصفح ما كيدير والو. */
+(function(){
+  var C = window.Capacitor;
+  if(!C || typeof C.isNativePlatform !== 'function' || !C.isNativePlatform()) return;
+  var P = C.Plugins || {}, FS = P.Filesystem, SH = P.Share, AP = P.App;
+  function toB64(blob){ return new Promise(function(res, rej){ var r = new FileReader(); r.onload = function(){ res(String(r.result).split(',')[1] || ''); }; r.onerror = rej; r.readAsDataURL(blob); }); }
+  async function saveAndShare(blob, name){
+    name = String(name || 'yunus-file').replace(/[\\\/:*?"<>|]+/g, '_');
+    var data = await toB64(blob);
+    var f = await FS.writeFile({path: name, data: data, directory: 'CACHE', recursive: true});
+    await SH.share({title: name, url: f.uri, dialogTitle: 'حفظ / إرسال'});
+  }
+  function handle(a){
+    try{
+      if(!FS || !SH || !a || !a.hasAttribute || !a.hasAttribute('download')) return false;
+      var href = a.href || ''; if(!/^(blob:|data:)/.test(href)) return false;
+      fetch(href).then(function(r){ return r.blob(); }).then(function(b){ return saveAndShare(b, a.getAttribute('download')); })
+        .catch(function(e){ console.error(e); alert('❌ تعذّر حفظ الملف: ' + ((e && e.message) || e)); });
+      return true;
+    }catch(e){ return false; }
+  }
+  var _click = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function(){ if(handle(this)) return; return _click.apply(this, arguments); };
+  var _de = HTMLAnchorElement.prototype.dispatchEvent;
+  HTMLAnchorElement.prototype.dispatchEvent = function(ev){ if(ev && ev.type === 'click' && handle(this)) return true; return _de.apply(this, arguments); };
+  document.addEventListener('click', function(ev){ var a = ev.target && ev.target.closest && ev.target.closest('a[download]'); if(a && handle(a)){ ev.preventDefault(); ev.stopPropagation(); } }, true);
+  try{
+    navigator.canShare = function(d){ return !!(d && (d.files || d.url || d.text)); };
+    navigator.share = async function(d){
+      if(d && d.files && d.files.length){ for(var i = 0; i < d.files.length; i++){ await saveAndShare(d.files[i], d.files[i].name); } return; }
+      await SH.share({title: d && d.title, text: d && d.text, url: d && d.url});
+    };
+  }catch(e){}
+  if(AP && AP.addListener){
+    AP.addListener('backButton', function(){
+      var mb = document.getElementById('modalBackdrop');
+      if(mb && mb.classList.contains('show')){ mb.classList.remove('show'); return; }
+      if(AP.minimizeApp) AP.minimizeApp();
+    });
+  }
+})();
+</script>
+
+<script>
+/* عليوة: نسخ جواب كامل بزر + تحديد النص داخل الفقاعة فقط (ماشي الواجهة كاملة) */
+(function(){
+  try{
+    var chat = document.getElementById('chat'); if(!chat) return;
+    var st = document.createElement('style');
+    st.textContent = '#chat{-webkit-user-select:none;user-select:none;}'
+      + '#chat .msg{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default;}'
+      + '#chat .msg time,#chat .msg button,#chat .msg .msg-actions{-webkit-user-select:none;user-select:none;}'
+      + '.msg-actions{display:flex;gap:8px;margin-top:8px;padding-top:6px;border-top:1px dashed rgba(120,120,120,.35);}'
+      + '.msg-actions button{background:transparent;border:1px solid rgba(120,120,120,.45);border-radius:10px;padding:4px 12px;font:inherit;font-size:12px;color:inherit;cursor:pointer;}'
+      + '.msg-actions button:active{transform:scale(.96);}';
+    document.head.appendChild(st);
+    function plainText(msg){
+      var hide = [], sel = '.msg-actions,time,button,canvas,img,svg,.ydeck-card,.ydeck-wait,.chart-actions';
+      msg.querySelectorAll(sel).forEach(function(n){ hide.push([n, n.style.display]); n.style.display = 'none'; });
+      var t = (msg.innerText || msg.textContent || '');
+      hide.forEach(function(h){ h[0].style.display = h[1]; });
+      return t.replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    }
+    function copy(text, btn){
+      var done = function(ok){ var o = btn.dataset.o || btn.textContent; btn.dataset.o = o; btn.textContent = ok ? '✅ تنسخ' : '❌ ما نسخاتش'; setTimeout(function(){ btn.textContent = o; }, 1600); };
+      var legacy = function(){ try{ var ta = document.createElement('textarea'); ta.value = text; ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.body.appendChild(ta); ta.focus(); ta.select(); var ok = document.execCommand('copy'); ta.remove(); done(ok); }catch(e){ done(false); } };
+      if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function(){ done(true); }, legacy); else legacy();
+    }
+    function decorate(){
+      chat.querySelectorAll('.msg.bot').forEach(function(m){
+        if(m.querySelector(':scope > .msg-actions')) return;
+        if(m.classList.contains('vn-pending')) return;
+        if(plainText(m).length < 25) return;
+        var bar = document.createElement('div'); bar.className = 'msg-actions';
+        var b = document.createElement('button'); b.type = 'button'; b.textContent = '📋 نسخ الجواب';
+        b.addEventListener('click', function(ev){ ev.stopPropagation(); copy(plainText(m), b); });
+        bar.appendChild(b);
+        var tm = m.querySelector(':scope > time'); if(tm) m.insertBefore(bar, tm); else m.appendChild(bar);
+      });
+    }
+    var pend = false;
+    new MutationObserver(function(){ if(pend) return; pend = true; (window.requestAnimationFrame || setTimeout)(function(){ pend = false; try{ decorate(); }catch(e){} }); }).observe(chat, {childList: true});
+    decorate();
+  }catch(e){ console.error('ycopy', e); }
+})();
+
+</script>
+<script>
+/* ===================================================================
+   عليوة PowerPoint — كتلة ```pptx (JSON) ← ملف .pptx احترافي
+   شعار وألوان الشركة، رسوم بيانية أصلية، جداول، دعم العربية (RTL).
+   المكتبة (PptxGenJS) كتتحمل عند الطلب من vendor/ (بلا إنترنت) ثم CDN كاحتياط.
+   =================================================================== */
+(function(){
+'use strict';
+var G = window;
+var PAL = {navy:'0F3D5C', deep:'0A2A42', red:'9B1C2E', light:'F4F6F8', ink:'1F2933', grey:'6B7280', line:'D9DEE4', white:'FFFFFF'};
+var COLORS = ['0F3D5C', '9B1C2E', '2F7FB5', 'C98A1B', '2E8B6A', '6B7280', '7A4EAB', 'D4572A'];
+var FONT = 'Arial';
+var TXT = {
+  ar: {thanks: 'شكرًا لكم', cont: '(تابع)', unit: 'الوحدة: ', lang: 'ar-SA'},
+  fr: {thanks: 'Merci', cont: '(suite)', unit: 'Unité : ', lang: 'fr-FR'},
+  en: {thanks: 'Thank you', cont: '(cont.)', unit: 'Unit: ', lang: 'en-US'}
+};
+var ICON = {bullets: '•', two_columns: '▥', table: '▦', chart: '📈', kpis: '🔢', timeline: '🕒', section: '§', closing: '✔'};
+
+function clip(s, n){ s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+function hasAr(s){ return /[\u0600-\u06FF]/.test(String(s || '')); }
+function num(v){ if(typeof v === 'number') return isFinite(v) ? v : 0; var n = parseFloat(String(v == null ? '' : v).replace(/[\s\u00a0,]/g, '').replace(/[^\d.\-]/g, '')); return isFinite(n) ? n : 0; }
+function chunk(a, n){ var o = []; for(var i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; }
+
+/* ---------- 1) تنظيف وتحقق من المواصفات ---------- */
+function normalize(spec){
+  if(!spec || typeof spec !== 'object') throw new Error('مواصفات العرض غير صالحة');
+  var title = clip(spec.title || 'عرض تقديمي', 120);
+  var lang = ['ar', 'fr', 'en'].indexOf(spec.lang) >= 0 ? spec.lang : (hasAr(title) ? 'ar' : 'fr');
+  var T = TXT[lang];
+  var d = {title: title, subtitle: clip(spec.subtitle || '', 170), lang: lang, rtl: lang === 'ar', slides: [], date: clip(spec.date || '', 40), notes: ''};
+  var src = Array.isArray(spec.slides) ? spec.slides : [];
+  src.slice(0, 40).forEach(function(s){
+    if(!s || typeof s !== 'object') return;
+    var type = String(s.type || '').toLowerCase().replace('-', '_');
+    if(!type){ type = s.items ? 'kpis' : s.steps ? 'timeline' : (s.columns && s.rows) ? 'table' : (s.labels && (s.series || s.datasets)) ? 'chart' : (s.left || s.right) ? 'two_columns' : 'bullets'; }
+    var t = clip(s.title || '', 110), notes = clip(s.notes || '', 1500);
+    var list = function(a, n, l){ return (Array.isArray(a) ? a : []).map(function(x){ return clip(x && typeof x === 'object' ? (x.text || x.label || '') : x, l || 190); }).filter(Boolean).slice(0, n || 40); };
+    if(type === 'section'){ d.slides.push({type: 'section', title: t || clip(s.text, 100), sub: clip(s.subtitle || s.text || '', 140), notes: notes}); }
+    else if(type === 'closing'){ d.slides.push({type: 'closing', title: t || T.thanks, text: clip(s.text || s.subtitle || '', 200), notes: notes}); }
+    else if(type === 'bullets'){
+      var b = list(s.bullets || s.items || s.points, 24);
+      if(!b.length){ if(t) d.slides.push({type: 'section', title: t, sub: '', notes: notes}); return; }
+      chunk(b, 6).forEach(function(c, i){ d.slides.push({type: 'bullets', title: i ? clip(t + ' ' + T.cont, 120) : t, bullets: c, notes: i ? '' : notes}); });
+    }
+    else if(type === 'two_columns'){
+      var col = function(c){ c = c || {}; return {heading: clip(c.heading || c.title || '', 60), bullets: list(c.bullets || c.items, 6, 150)}; };
+      d.slides.push({type: 'two_columns', title: t, left: col(s.left), right: col(s.right), notes: notes});
+    }
+    else if(type === 'table'){
+      var cols = (Array.isArray(s.columns) ? s.columns : []).slice(0, 7).map(function(c){ return clip(c, 40); });
+      var rows = (Array.isArray(s.rows) ? s.rows : []).map(function(r){ r = Array.isArray(r) ? r : [r]; var o = []; for(var i = 0; i < cols.length; i++) o.push(clip(r[i], 70)); return o; });
+      if(!cols.length || !rows.length) return;
+      chunk(rows, 8).forEach(function(c, i){ d.slides.push({type: 'table', title: i ? clip(t + ' ' + T.cont, 120) : t, columns: cols, rows: c, caption: clip(s.caption || '', 140), notes: i ? '' : notes}); });
+    }
+    else if(type === 'chart'){
+      var ct = String(s.chart || s.chartType || s.kind || 'bar').toLowerCase();
+      ct = (ct === 'column' || ct === 'columns' || ct === 'histogram') ? 'bar' : (ct === 'donut' ? 'doughnut' : ct);
+      if(['bar', 'line', 'pie', 'doughnut'].indexOf(ct) < 0) ct = 'bar';
+      var labels = (Array.isArray(s.labels) ? s.labels : []).slice(0, 12).map(function(x){ return clip(x, 26); });
+      var rawSeries = Array.isArray(s.series) ? s.series : (Array.isArray(s.datasets) ? s.datasets.map(function(x){ return {name: x.label, values: x.data}; }) : []);
+      var series = rawSeries.slice(0, (ct === 'pie' || ct === 'doughnut') ? 1 : 4).map(function(x, i){
+        var vals = (Array.isArray(x && x.values) ? x.values : []).slice(0, labels.length).map(num);
+        while(vals.length < labels.length) vals.push(0);
+        return {name: clip((x && x.name) || ('S' + (i + 1)), 40), values: vals};
+      });
+      if(!labels.length || !series.length) return;
+      d.slides.push({type: 'chart', title: t, chart: ct, labels: labels, series: series, unit: clip(s.unit || '', 20), notes: notes});
+    }
+    else if(type === 'kpis'){
+      var items = (Array.isArray(s.items) ? s.items : []).slice(0, 4).map(function(x){ x = x || {}; return {label: clip(x.label, 44), value: clip(x.value, 18), note: clip(x.note || x.text, 64)}; }).filter(function(x){ return x.label || x.value; });
+      if(!items.length) return;
+      d.slides.push({type: 'kpis', title: t, items: items, notes: notes});
+    }
+    else if(type === 'timeline'){
+      var steps = (Array.isArray(s.steps) ? s.steps : []).slice(0, 6).map(function(x){ x = x || {}; return {label: clip(x.label || x.title, 40), date: clip(x.date, 24), text: clip(x.text || x.note, 100)}; }).filter(function(x){ return x.label; });
+      if(!steps.length) return;
+      d.slides.push({type: 'timeline', title: t, steps: steps, notes: notes});
+    }
+  });
+  if(!d.slides.length) throw new Error('العرض ما فيه حتى شريحة صالحة');
+  if(d.slides[d.slides.length - 1].type !== 'closing') d.slides.push({type: 'closing', title: T.thanks, text: '', notes: ''});
+  return d;
+}
+
+/* ---------- 2) تحميل المكتبة ---------- */
+var libP = null;
+function loadLib(){
+  if(G.PptxGenJS) return Promise.resolve();
+  if(libP) return libP;
+  var srcs = ['vendor/pptxgen.bundle.js', 'https://cdn.jsdelivr.net/npm/pptxgenjs@4.0.1/dist/pptxgen.bundle.js'];
+  libP = new Promise(function(res, rej){
+    (function next(i){
+      if(i >= srcs.length){ libP = null; return rej(new Error('تعذّر تحميل مكتبة PowerPoint (تأكد من الإنترنت أول مرة)')); }
+      var sc = document.createElement('script'); sc.src = srcs[i];
+      sc.onload = function(){ G.PptxGenJS ? res() : next(i + 1); };
+      sc.onerror = function(){ sc.remove(); next(i + 1); };
+      document.head.appendChild(sc);
+    })(0);
+  });
+  return libP;
+}
+function imgSize(url){ return new Promise(function(res){ var im = new Image(); im.onload = function(){ res({w: im.naturalWidth || 1, h: im.naturalHeight || 1}); }; im.onerror = function(){ res(null); }; im.src = url; }); }
+
+/* ---------- 3) البناء ---------- */
+async function build(spec){
+  await loadLib();
+  var d = normalize(spec), rtl = d.rtl, T = TXT[d.lang], LANG = T.lang;
+  var ci = {}; try{ ci = (typeof G.loadCompanyInfo === 'function') ? G.loadCompanyInfo() : {}; }catch(e){}
+  var company = clip(ci.name || 'ALIOUA BTP', 60);
+  var logoUrl = ci.logoDataUrl || ''; if(!logoUrl){ var li = document.querySelector('.lock-logo img'); logoUrl = li ? li.src : ''; }
+  var logo = null;
+  if(/^data:image\//.test(logoUrl)){ var sz = await imgSize(logoUrl); logo = {data: logoUrl.replace(/^data:/, ''), ar: sz ? sz.w / sz.h : 2.9}; }
+  var logoBox = function(maxW, maxH){ var a = logo.ar, w = maxW, h = w / a; if(h > maxH){ h = maxH; w = h * a; } return {w: w, h: h}; };
+
+  var pptx = new G.PptxGenJS();
+  pptx.layout = 'LAYOUT_16x9';
+  pptx.title = d.title; pptx.subject = d.subtitle; pptx.author = company; pptx.company = company.replace(/&/g, '&amp;');
+  pptx.theme = {headFontFace: FONT, bodyFontFace: FONT};
+  if(rtl) pptx.rtlMode = true;
+  var al = rtl ? 'right' : 'left';
+  var base = function(o){ o = o || {}; o.fontFace = FONT; o.rtlMode = rtl; o.lang = LANG; o.isTextBox = true; return o; };
+
+  /* تخطيطات (layouts): الفوتر والشعار ورقم الشريحة فالتخطيط ماشي فالشريحة */
+  var footObjs = [
+    {rect: {x: 0, y: 0, w: 10, h: 0.12, fill: {color: PAL.navy}, line: {color: PAL.navy, width: 0}}},
+    {rect: {x: 0, y: 5.25, w: 10, h: 0.375, fill: {color: PAL.light}, line: {color: PAL.light, width: 0}}},
+    {text: {text: company, options: base({x: rtl ? 6.0 : 0.5, y: 5.3, w: 3.5, h: 0.28, fontSize: 9, color: PAL.grey, align: rtl ? 'right' : 'left', valign: 'middle', margin: 0})}}
+  ];
+  if(logo){ var lb = logoBox(1.5, 0.5); footObjs.push({image: {data: logo.data, x: rtl ? 0.45 : 10 - 0.45 - lb.w, y: 0.32, w: lb.w, h: lb.h}}); }
+  pptx.defineSlideMaster({title: 'Y_CONTENT', background: {color: PAL.white}, objects: footObjs,
+    slideNumber: {x: rtl ? 0.5 : 9.0, y: 5.3, w: 0.5, h: 0.28, fontFace: FONT, fontSize: 9, color: PAL.grey, align: rtl ? 'left' : 'right'}});
+  pptx.defineSlideMaster({title: 'Y_DARK', background: {color: PAL.navy}, objects: [
+    {rect: {x: rtl ? 9.55 : 0, y: 0, w: 0.45, h: 5.625, fill: {color: PAL.red}, line: {color: PAL.red, width: 0}}}
+  ]});
+
+  var addTitle = function(slide, text){
+    var fs = text.length > 70 ? 20 : (text.length > 48 ? 24 : 28);
+    slide.addText(text, base({x: rtl ? 2.3 : 0.5, y: 0.3, w: 7.2, h: 0.8, fontSize: fs, bold: true, color: PAL.navy, align: al, valign: 'middle', margin: 0}));
+    slide.addShape('rect', {x: rtl ? 9.58 : 0.35, y: 0.42, w: 0.07, h: 0.56, fill: {color: PAL.red}, line: {color: PAL.red, width: 0}});
+    slide.addShape('line', {x: 0.5, y: 1.18, w: 9.0, h: 0, line: {color: PAL.line, width: 1}});
+  };
+  var fitSize = function(items, w, h, sizes){   // أكبر خط كيدخل فالمساحة
+    for(var i = 0; i < sizes.length; i++){
+      var fs = sizes[i], cpl = Math.max(8, Math.floor(w * 72 / (fs * 0.52))), lines = 0;
+      items.forEach(function(t){ lines += Math.max(1, Math.ceil(String(t).length / cpl)); });
+      if(lines * fs * 1.32 / 72 + items.length * 0.14 <= h) return fs;
+    }
+    return sizes[sizes.length - 1];
+  };
+  var bulletRuns = function(items, color){ return items.map(function(t, i){ return {text: t, options: {bullet: {indent: 18}, breakLine: i < items.length - 1, paraSpaceAfter: 9, color: color || PAL.ink}}; }); };
+
+  /* شريحة العنوان (الأولى) */
+  var cover = pptx.addSlide({masterName: 'Y_DARK'});
+  if(logo){ var cb = logoBox(2.6, 0.9); cover.addShape('roundRect', {x: rtl ? 8.5 - cb.w - 0.3 : 1.0, y: 0.55, w: cb.w + 0.3, h: cb.h + 0.2, rectRadius: 0.08, fill: {color: 'FFFFFF'}, line: {color: 'FFFFFF', width: 0}}); cover.addImage({data: logo.data, x: (rtl ? 8.5 - cb.w - 0.3 : 1.0) + 0.15, y: 0.65, w: cb.w, h: cb.h}); }
+  var tl = d.title.length, tfs2 = tl > 70 ? 28 : (tl > 45 ? 34 : 40);
+  cover.addText(d.title, base({x: rtl ? 0.8 : 1.0, y: 1.75, w: 7.7, h: 1.6, fontSize: tfs2, bold: true, color: PAL.white, align: al, valign: 'middle', margin: 0}));
+  if(d.subtitle) cover.addText(d.subtitle, base({x: rtl ? 0.8 : 1.0, y: 3.45, w: 7.7, h: 0.8, fontSize: 18, color: 'C9D6E2', align: al, valign: 'top', margin: 0}));
+  var dateTxt = d.date || new Date().toLocaleDateString(rtl ? 'ar-MA-u-nu-latn' : (d.lang === 'fr' ? 'fr-FR' : 'en-GB'), {day: 'numeric', month: 'long', year: 'numeric'});
+  cover.addText(dateTxt, base({x: rtl ? 0.8 : 1.0, y: 4.45, w: 7.7, h: 0.35, fontSize: 13, color: 'C9D6E2', align: al, margin: 0}));
+  cover.addText(company, base({x: rtl ? 0.8 : 1.0, y: 4.8, w: 7.7, h: 0.35, fontSize: 13, bold: true, color: PAL.white, align: al, margin: 0}));
+
+  d.slides.forEach(function(s, idx){
+    var slide;
+    if(s.type === 'section'){
+      slide = pptx.addSlide({masterName: 'Y_DARK'});
+      slide.addText(s.title, base({x: rtl ? 0.8 : 1.1, y: 1.7, w: 7.7, h: 1.3, fontSize: 38, bold: true, color: PAL.white, align: al, valign: 'middle', margin: 0}));
+      if(s.sub) slide.addText(s.sub, base({x: rtl ? 0.8 : 1.1, y: 3.1, w: 7.7, h: 0.8, fontSize: 18, color: 'C9D6E2', align: al, valign: 'top', margin: 0}));
+    }
+    else if(s.type === 'closing'){
+      slide = pptx.addSlide({masterName: 'Y_DARK'});
+      slide.addText(s.title, base({x: rtl ? 0.8 : 1.1, y: 1.6, w: 7.7, h: 1.2, fontSize: 44, bold: true, color: PAL.white, align: al, valign: 'middle', margin: 0}));
+      if(s.text) slide.addText(s.text, base({x: rtl ? 0.8 : 1.1, y: 2.9, w: 7.7, h: 0.8, fontSize: 18, color: 'C9D6E2', align: al, valign: 'top', margin: 0}));
+      var contact = [ci.phone, ci.email].filter(Boolean).join('   |   ');
+      if(contact) slide.addText(contact, base({x: rtl ? 0.8 : 1.1, y: 4.5, w: 7.7, h: 0.4, fontSize: 13, color: 'C9D6E2', align: al, margin: 0}));
+    }
+    else if(s.type === 'bullets'){
+      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title);
+      var bw = 8.4, fs = fitSize(s.bullets, bw, 3.4, [26, 24, 22, 20, 18, 16, 14]);
+      slide.addText(bulletRuns(s.bullets), base({x: rtl ? 0.9 : 0.7, y: 1.45, w: bw, h: 3.5, fontSize: fs, align: al, valign: 'top', margin: 0}));
+    }
+    else if(s.type === 'two_columns'){
+      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title);
+      var cw = 4.3, xs = rtl ? [5.2, 0.5] : [0.5, 5.2];
+      [s.left, s.right].forEach(function(c, k){
+        var x = xs[k];
+        slide.addShape('roundRect', {x: x, y: 1.45, w: cw, h: 3.5, rectRadius: 0.08, fill: {color: PAL.light}, line: {color: PAL.line, width: 0.75}});
+        if(c.heading) slide.addText(c.heading, base({x: x + 0.2, y: 1.55, w: cw - 0.4, h: 0.5, fontSize: 17, bold: true, color: k === 0 ? PAL.navy : PAL.red, align: al, valign: 'middle', margin: 0}));
+        if(c.bullets.length){ var f2 = fitSize(c.bullets, cw - 0.5, 2.7, [16, 14, 13, 12]); slide.addText(bulletRuns(c.bullets), base({x: x + 0.2, y: 2.15, w: cw - 0.4, h: 2.7, fontSize: f2, align: al, valign: 'top', margin: 0})); }
+      });
+    }
+    else if(s.type === 'table'){
+      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title);
+      var cols = rtl ? s.columns.slice().reverse() : s.columns, rows = s.rows.map(function(r){ return rtl ? r.slice().reverse() : r; });
+      var weights = cols.map(function(c, i){ var m = String(c).length; rows.forEach(function(r){ m = Math.max(m, String(r[i]).length); }); return Math.min(30, Math.max(7, m)); });
+      var tot = weights.reduce(function(a, b){ return a + b; }, 0), TW = 8.8;
+      var colW = weights.map(function(w){ return Math.round(TW * w / tot * 100) / 100; });
+      var tfs = (rows.length <= 5 && cols.length <= 4) ? 14 : (cols.length > 5 ? 10.5 : 12);
+      var isNum = function(v){ return /^[\s\-+]*[\d.,\s%DHdh]+$/.test(v) && /\d/.test(v); };
+      var head = cols.map(function(c){ return {text: c, options: {bold: true, color: PAL.white, fill: {color: PAL.navy}, align: 'center', valign: 'middle'}}; });
+      var body = rows.map(function(r, ri){ return r.map(function(v){ return {text: v, options: {color: PAL.ink, fill: {color: ri % 2 ? PAL.light : PAL.white}, align: isNum(v) ? 'center' : al, valign: 'middle'}}; }); });
+      slide.addTable([head].concat(body), {x: 0.6, y: 1.45, w: TW, colW: colW, fontFace: FONT, fontSize: tfs, rtlMode: rtl, lang: LANG, border: {type: 'solid', pt: 0.5, color: PAL.line}, margin: [0.06, 0.1, 0.06, 0.1], rowH: 0.4});
+      if(s.caption) slide.addText(s.caption, base({x: 0.6, y: 4.85, w: 8.8, h: 0.3, fontSize: 10.5, italic: true, color: PAL.grey, align: al, margin: 0}));
+    }
+    else if(s.type === 'chart'){
+      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title);
+      var pie = s.chart === 'pie' || s.chart === 'doughnut';
+      var rv = rtl && !pie, labs = rv ? s.labels.slice().reverse() : s.labels;
+      var data = s.series.map(function(x){ return {name: x.name, labels: labs, values: rv ? x.values.slice().reverse() : x.values}; });
+      var co = {x: 0.6, y: 1.35, w: 8.8, h: 3.6, chartColors: pie ? COLORS.slice(0, s.labels.length) : COLORS.slice(0, s.series.length),
+        catAxisLabelFontFace: FONT, valAxisLabelFontFace: FONT, dataLabelFontFace: FONT, legendFontFace: FONT,
+        catAxisLabelFontSize: 11, valAxisLabelFontSize: 10, catAxisLabelColor: PAL.grey, valAxisLabelColor: PAL.grey,
+        valGridLine: {color: 'E5E7EB', size: 0.5}, catGridLine: {style: 'none'}, showLegend: pie || s.series.length > 1, legendPos: pie ? 'r' : 'b', legendFontSize: 12, legendColor: PAL.ink,
+        showValue: !pie, dataLabelFontSize: 11, dataLabelColor: PAL.ink, dataLabelFormatCode: '#,##0', valAxisLabelFormatCode: '#,##0'};
+      if(s.chart === 'bar'){ co.barDir = 'col'; co.barGapWidthPct = 60; co.dataLabelPosition = 'outEnd'; }
+      if(s.chart === 'line'){ co.lineSize = 3; co.lineDataSymbolSize = 8; co.dataLabelPosition = 't'; }
+      if(pie){ co.showPercent = true; co.showValue = false; co.dataLabelColor = PAL.white; co.dataLabelFontSize = 12; co.dataLabelFormatCode = '0%'; co.dataBorder = {pt: 1, color: 'FFFFFF'}; }
+      var ctype = s.chart === 'line' ? pptx.charts.LINE : s.chart === 'pie' ? pptx.charts.PIE : s.chart === 'doughnut' ? pptx.charts.DOUGHNUT : pptx.charts.BAR;
+      slide.addChart(ctype, data, co);
+      if(s.unit) slide.addText(T.unit + s.unit, base({x: 0.6, y: 4.95, w: 8.8, h: 0.25, fontSize: 10, color: PAL.grey, align: al, margin: 0}));
+    }
+    else if(s.type === 'kpis'){
+      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title);
+      var n = s.items.length, gap = 0.25, kw = (8.8 - gap * (n - 1)) / n, items = rtl ? s.items.slice().reverse() : s.items;
+      items.forEach(function(it, i){
+        var x = 0.6 + i * (kw + gap);
+        slide.addShape('roundRect', {x: x, y: 1.7, w: kw, h: 2.7, rectRadius: 0.1, fill: {color: PAL.light}, line: {color: PAL.line, width: 0.75}});
+        slide.addShape('rect', {x: x + 0.2, y: 1.7, w: kw - 0.4, h: 0.07, fill: {color: i % 2 ? PAL.red : PAL.navy}, line: {color: i % 2 ? PAL.red : PAL.navy, width: 0}});
+        var vf = it.value.length > 11 ? 18 : (it.value.length > 9 ? 20 : (it.value.length > 6 ? 28 : 34));
+        slide.addText(it.value.replace(/ /g, '\u00a0'), base({x: x + 0.1, y: 2.0, w: kw - 0.2, h: 0.9, fontSize: vf, bold: true, color: PAL.navy, align: 'center', valign: 'middle', margin: 0}));
+        slide.addText(it.label, base({x: x + 0.15, y: 2.95, w: kw - 0.3, h: 0.6, fontSize: 14, bold: true, color: PAL.ink, align: 'center', valign: 'middle', margin: 0}));
+        if(it.note) slide.addText(it.note, base({x: x + 0.15, y: 3.55, w: kw - 0.3, h: 0.7, fontSize: 11.5, color: PAL.grey, align: 'center', valign: 'top', margin: 0}));
+      });
+    }
+    else if(s.type === 'timeline'){
+      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title);
+      var m = s.steps.length, sw = 8.8 / m, steps = rtl ? s.steps.slice().reverse() : s.steps;
+      slide.addShape('line', {x: 0.6 + sw / 2, y: 2.95, w: 8.8 - sw, h: 0, line: {color: PAL.line, width: 3}});
+      steps.forEach(function(st, i){
+        var cx = 0.6 + sw * i + sw / 2, order = rtl ? (m - i) : (i + 1);
+        slide.addShape('ellipse', {x: cx - 0.24, y: 2.71, w: 0.48, h: 0.48, fill: {color: order % 2 ? PAL.navy : PAL.red}, line: {color: 'FFFFFF', width: 2}});
+        slide.addText(String(order), base({x: cx - 0.24, y: 2.71, w: 0.48, h: 0.48, fontSize: 14, bold: true, color: PAL.white, align: 'center', valign: 'middle', margin: 0}));
+        if(st.date) slide.addText(st.date, base({x: cx - sw / 2 + 0.05, y: 2.0, w: sw - 0.1, h: 0.5, fontSize: 12, bold: true, color: PAL.red, align: 'center', valign: 'bottom', margin: 0}));
+        slide.addText(st.label, base({x: cx - sw / 2 + 0.05, y: 3.35, w: sw - 0.1, h: 0.55, fontSize: 14, bold: true, color: PAL.navy, align: 'center', valign: 'top', margin: 0}));
+        if(st.text) slide.addText(st.text, base({x: cx - sw / 2 + 0.05, y: 3.95, w: sw - 0.1, h: 1.0, fontSize: 11, color: PAL.grey, align: 'center', valign: 'top', margin: 0}));
+      });
+    }
+    if(slide && s.notes) slide.addNotes(s.notes);
+  });
+
+  var blob = await pptx.write({outputType: 'blob'});
+  try{   // كنحيدو مدخلات المجلدات من الـzip (بعض البرامج السحابية كترفضها)
+    var JZ = G.JSZip;
+    if(JZ){
+      var z = await JZ.loadAsync(blob), out = new JZ(), names = Object.keys(z.files).filter(function(n){ return !z.files[n].dir; });
+      names.sort(function(x, y){ return (x === '[Content_Types].xml' ? -1 : 0) - (y === '[Content_Types].xml' ? -1 : 0); });
+      for(var i = 0; i < names.length; i++){ out.file(names[i], await z.files[names[i]].async('uint8array'), {createFolders: false}); }
+      blob = await out.generateAsync({type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', compression: 'DEFLATE'});
+    }
+  }catch(e){ console.warn('zip cleanup skipped', e); }
+  return blob;
+}
+
+function fileName(d){ return (String(d.title).replace(/[\\\/:*?"<>|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'عرض-تقديمي') + '.pptx'; }
+async function download(spec){
+  var d = normalize(spec), blob = await build(spec);
+  var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fileName(d); a.style.display = 'none';
+  document.body.appendChild(a); a.click();
+  setTimeout(function(){ try{ URL.revokeObjectURL(a.href); a.remove(); }catch(e){} }, 8000);
+  return a.download;
+}
+
+/* ---------- 4) بطاقة الدردشة ---------- */
+function parseSpec(raw){
+  var t = String(raw || '').trim();
+  try{ return JSON.parse(t); }catch(e){}
+  t = t.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'").replace(/,\s*([}\]])/g, '$1');
+  return JSON.parse(t);
+}
+function el(tag, css, txt){ var e = document.createElement(tag); if(css) e.style.cssText = css; if(txt != null) e.textContent = txt; return e; }
+function card(raw){
+  var wrap = el('div', 'margin-top:10px;border:1px solid rgba(120,120,120,.35);border-radius:14px;padding:12px;background:rgba(15,61,92,.05);'); wrap.className = 'ydeck-card';
+  wrap.setAttribute('dir', 'rtl');
+  var spec, d;
+  try{ spec = parseSpec(raw); d = normalize(spec); }
+  catch(e){ wrap.appendChild(el('div', 'color:#b00020;font-size:13px;', '⚠️ ما قدرتش نقرا العرض التقديمي (' + ((e && e.message) || 'صيغة غير صالحة') + '). قول لعليوة: "عاود صاوب العرض".')); return wrap; }
+  wrap.appendChild(el('div', 'font-weight:700;font-size:15px;margin-bottom:2px;', '📊 ' + d.title));
+  wrap.appendChild(el('div', 'font-size:12px;opacity:.7;margin-bottom:8px;', (d.slides.length + 1) + ' شريحة · PowerPoint (.pptx) · ' + (d.lang === 'ar' ? 'عربية' : d.lang === 'fr' ? 'Français' : 'English')));
+  var det = el('details', 'font-size:12.5px;margin-bottom:8px;'); det.appendChild(el('summary', 'cursor:pointer;', 'عرض لائحة الشرائح'));
+  var ol = el('div', 'padding:6px 4px;line-height:1.9;');
+  ol.appendChild(el('div', '', '1. ' + d.title + ' (الغلاف)'));
+  d.slides.forEach(function(s, i){ ol.appendChild(el('div', '', (i + 2) + '. ' + (ICON[s.type] || '•') + ' ' + (s.title || '—'))); });
+  det.appendChild(ol); wrap.appendChild(det);
+  var btn = el('button', 'width:100%;padding:11px;border:0;border-radius:12px;background:#0F3D5C;color:#fff;font:inherit;font-size:14px;font-weight:700;cursor:pointer;', '📥 تحميل PowerPoint (.pptx)');
+  btn.type = 'button';
+  btn.addEventListener('click', async function(ev){
+    ev.stopPropagation(); if(btn.disabled) return; btn.disabled = true; var o = btn.textContent; btn.textContent = '⏳ كنجهّز العرض...';
+    try{ var nm = await download(spec); btn.textContent = '✅ تحمّل: ' + nm; setTimeout(function(){ btn.textContent = o; btn.disabled = false; }, 2500); }
+    catch(e){ console.error(e); alert('❌ تعذّر تجهيز العرض: ' + ((e && e.message) || e)); btn.textContent = o; btn.disabled = false; }
+  });
+  wrap.appendChild(btn);
+  return wrap;
+}
+
+/* ---------- 5) الربط مع عرض الدردشة ---------- */
+try{
+  var orig = G.renderRichBotContent;
+  if(typeof orig === 'function'){
+    G.renderRichBotContent = function(container, rawText){
+      var t = String(rawText == null ? '' : rawText), decks = [];
+      t = t.replace(/```pptx\s*([\s\S]*?)```/g, function(m, body){ decks.push(body); return '\n'; });
+      var open = /```pptx[\s\S]*$/.exec(t), pending = !!open; if(open) t = t.slice(0, open.index);
+      var r = orig.call(this, container, t);
+      decks.forEach(function(b){ container.appendChild(card(b)); });
+      if(pending){ var w = el('div', 'margin-top:8px;font-size:13px;opacity:.75;', '⏳ عليوة كيجهّز العرض التقديمي...'); w.className = 'ydeck-wait'; container.appendChild(w); }
+      return r;
+    };
+  }
+}catch(e){ console.error('ydeck hook', e); }
+
+G.YDECK = {normalize: normalize, build: build, download: download, card: card, parseSpec: parseSpec, fileName: fileName};
+})();
+
+</script>
 <!-- ===== حسابات الموظفين الآمنة: حط Web API Key ديال Firebase فـ apiKey (Project settings ← General) ===== -->
 <script id="empCloudConfig" type="application/json">{"apiKey":"AIzaSyBFuvibCdDu1kaQlnmkFY7QG7LlKaUp3mc"}</script>
 <script>
@@ -16192,7 +16701,7 @@ const SITE_AGENT = (function(){
 var G = (typeof window !== 'undefined') ? window : globalThis;
 var NS = 'alioua_emp_';                       // ما كيبدا بـ alioua_btp_ => عمرو كيتزامن سحابيًا
 var K = {mode:NS+'mode', sess:NS+'session', adm:NS+'admin_session', hub:NS+'hub', hash:NS+'pubhash',
-         notices:NS+'notices', log:NS+'log', seen:NS+'notice_seen', base:NS+'base_', known:NS+'known_', lastok:NS+'last_ok', reqSeen:NS+'req_seen', rejSeen:NS+'rej_seen', apikey:NS+'apikey_local'};
+         notices:NS+'notices', log:NS+'log', seen:NS+'notice_seen', base:NS+'base_', known:NS+'known_', lastok:NS+'last_ok', reqSeen:NS+'req_seen', rejSeen:NS+'rej_seen', vaultts:NS+'vault_ts', vaulterr:NS+'vault_err', persistWarn:NS+'persist_warn', apikey:NS+'apikey_local'};
 var LEASE_MS = 14*24*3600*1000;               // بلا اتصال أكثر من 14 يوم => خاص تجديد الإذن
 
 /* الأقسام -> مفاتيح البيانات (w=false: قراءة فقط للموظف) */
@@ -16304,7 +16813,7 @@ var AR_ERR = {
   USER_DISABLED:'هاد الحساب موقوف', EMAIL_EXISTS:'هاد الإيميل مسجّل من قبل', WEAK_PASSWORD:'كلمة السر ضعيفة (6 أحرف على الأقل)',
   INVALID_EMAIL:'الإيميل غير صالح', MISSING_PASSWORD:'كلمة السر ناقصة', OPERATION_NOT_ALLOWED:'خاصك تفعّل Email/Password فـ Firebase ← Authentication ← Sign-in method',
   TOO_MANY_ATTEMPTS_TRY_LATER:'محاولات كثيرة، جرّب من بعد شوية', NO_API_KEY:'مفتاح Firebase Web API ما محطوطش بعد', API_KEY_INVALID:'مفتاح Firebase Web API غير صحيح',
-  TOKEN_EXPIRED:'انتهت الجلسة، دخل من جديد', USER_NOT_FOUND:'الحساب ما بقاش موجود', CREDENTIAL_TOO_OLD_LOGIN_AGAIN:'دخل من جديد'
+  NO_VAULT:'ما لقيتش نسخة استرجاع فهاد الحساب (كتتحفظ ملي تدخل بحساب المدير فالتطبيق)', BAD_PIN:'الرمز القديم (PIN) غير صحيح', TOKEN_EXPIRED:'انتهت الجلسة، دخل من جديد', USER_NOT_FOUND:'الحساب ما بقاش موجود', CREDENTIAL_TOO_OLD_LOGIN_AGAIN:'دخل من جديد'
 };
 function arErr(e){
   var c = String((e && (e.code || e.message)) || e || '').split(' ')[0].replace(/[^A-Z_]/g,'');
@@ -16354,7 +16863,7 @@ async function dbReq(method, path, token, body){
 }
 
 /* قواعد Firebase الجاهزة (نفس ملف database.rules.emp_v1.json) — كيتعوّض __UID__ بـ UID المدير */
-var RULES_OBJ = {"rules": {".read": false, ".write": false, "yunes_sync_v2": {"$h": {".read": true, ".write": true}}, "yunes_hist_v2": {"$h": {".read": true, ".write": true}}, "emp_v1": {"users": {".read": "auth != null && auth.uid === '__UID__'", "$uid": {".read": "auth != null && auth.uid === $uid", ".write": "auth != null && auth.uid === '__UID__'"}}, "feed": {".read": "auth != null && auth.uid === '__UID__'", ".write": "auth != null && auth.uid === '__UID__'", "$uid": {".read": "auth != null && auth.uid === $uid && root.child('emp_v1/users/' + $uid + '/active').val() === true"}}, "inbox": {".read": "auth != null && auth.uid === '__UID__'", ".write": "auth != null && auth.uid === '__UID__'", "$uid": {".read": "auth != null && auth.uid === $uid", "$oid": {".write": "auth != null && auth.uid === $uid && !data.exists() && newData.exists() && root.child('emp_v1/users/' + $uid + '/active').val() === true && root.child('emp_v1/users/' + $uid + '/perms/' + newData.child('sec').val()).val() === 'w'", ".validate": "newData.hasChildren(['sec','key','id','item','ts']) && newData.child('sec').isString() && newData.child('key').isString() && newData.child('id').isString() && newData.child('item').isString() && newData.child('item').val().length < 300000 && newData.child('ts').isNumber()"}}}}}};
+var RULES_OBJ = {"rules": {".read": false, ".write": false, "yunes_sync_v2": {"$h": {".read": true, ".write": true}}, "yunes_hist_v2": {"$h": {".read": true, ".write": true}}, "emp_v1": {"users": {".read": "auth != null && auth.uid === '__UID__'", "$uid": {".read": "auth != null && auth.uid === $uid", ".write": "auth != null && auth.uid === '__UID__'"}}, "feed": {".read": "auth != null && auth.uid === '__UID__'", ".write": "auth != null && auth.uid === '__UID__'", "$uid": {".read": "auth != null && auth.uid === $uid && root.child('emp_v1/users/' + $uid + '/active').val() === true"}}, "inbox": {".read": "auth != null && auth.uid === '__UID__'", ".write": "auth != null && auth.uid === '__UID__'", "$uid": {".read": "auth != null && auth.uid === $uid", "$oid": {".write": "auth != null && auth.uid === $uid && !data.exists() && newData.exists() && root.child('emp_v1/users/' + $uid + '/active').val() === true && root.child('emp_v1/users/' + $uid + '/perms/' + newData.child('sec').val()).val() === 'w'", ".validate": "newData.hasChildren(['sec','key','id','item','ts']) && newData.child('sec').isString() && newData.child('key').isString() && newData.child('id').isString() && newData.child('item').isString() && newData.child('item').val().length < 300000 && newData.child('ts').isNumber()"}}}, "vault": {"$uid": {".read": "auth != null && auth.uid === '__UID__' && auth.uid === $uid", ".write": "auth != null && auth.uid === '__UID__' && auth.uid === $uid"}}}}};
 function rulesText(uid){ return JSON.stringify(RULES_OBJ, null, 2).split('__UID__').join(uid); }
 
 /* ---------- الحالة ---------- */
@@ -16871,6 +17380,7 @@ async function renderPanel(){
       + '<input id="ecAdmEmail" type="email" dir="ltr" placeholder="إيميل المدير" style="width:100%;margin:6px 0">'
       + '<input id="ecAdmPw" type="password" dir="ltr" placeholder="كلمة السر (6+)" style="width:100%;margin-bottom:6px">'
       + '<div style="display:flex;gap:6px"><button class="btn-primary" data-act="admin-login" style="flex:1">دخول</button><button class="btn-ghost" data-act="admin-create" style="flex:1">إنشاء حساب المدير</button></div>'
+      + '<button class="btn-ghost" data-act="recover" style="margin-top:6px;width:100%">♻️ استرجاع بعد مسح (إيميل + كلمة سر + PIN قديم)</button>'
       + '<div id="ecMsg" style="color:#b00020;margin-top:6px"></div>';
     box.innerHTML = h; return;
   }
@@ -16880,6 +17390,8 @@ async function renderPanel(){
     + '<label style="display:flex;gap:6px;align-items:center;margin:6px 0"><input type="checkbox" id="ecHub"'+(lsGet(K.hub)==='1'?' checked':'')+'> هاد الجهاز هو مركز الموظفين (كينشر ويدمج) — فعّلو فجهاز واحد فقط</label>'
     + '<div style="display:flex;gap:6px;margin-bottom:6px"><button class="btn-ghost" data-act="publish" style="flex:1">📤 نشر الآن</button><button class="btn-ghost" data-act="inbox" style="flex:1">📥 دمج الوارد</button><button class="btn-ghost" data-act="admin-out" style="flex:1">خروج</button></div>';
   if(legacy) h += '<div style="background:#fff3cd;border-radius:8px;padding:8px;margin:6px 0">⚠️ كاين رمز موظف قديم (PIN) على هاد الجهاز — ماشي آمن (الهاتف فيه كل البيانات). حيدو من بعد ما تفعّل الحسابات الجديدة. <button class="btn-ghost" data-act="legacy-del">🗑 حذف الرمز القديم</button></div>';
+  var vts = parseInt(lsGet(K.vaultts) || '0', 10), verr = lsGet(K.vaulterr);
+  h += '<div style="margin:6px 0;padding:6px 8px;border-radius:8px;background:'+(vts && !verr ? '#e8f5e9' : '#fff3cd')+'">🔐 نسخة الاسترجاع (رمز المزامنة + المفاتيح): '+(vts && !verr ? '✅ محفوظة — '+esc(new Date(vts).toLocaleString('fr-FR')) : '⚠️ '+esc(verr || 'ما تحفظاتش بعد')+' — انسخ القواعد الجداد (تحت) وانشرها ثم اضغط حفظ')+' <button class="btn-ghost" data-act="vault-save" style="margin-top:4px;width:100%">🔐 حفظ نسخة الاسترجاع الآن</button></div>';
   h += '<div id="ecReqs"></div>';
   h += '<details id="ecRulesBox" style="margin:8px 0;padding:8px;background:#eef6ff;border-radius:8px"><summary>📋 قواعد Firebase الجاهزة (للإعداد الأول فقط)</summary><button class="btn-primary" data-act="copyrules" style="margin-top:6px;width:100%">📋 نسخ القواعد (فيها UID ديالك)</button>'
     + '<div style="color:#555;margin-top:4px">Firebase ← Realtime Database ← Rules ← مسح كلشي ← لصق ← Publish. (مرة وحدة فقط)</div></details>';
@@ -16926,9 +17438,11 @@ async function panelClick(ev){
     if(act === 'savekey'){ var v = document.getElementById('ecKey').value.trim(); if(v){ lsSet(K.apikey, v); renderPanel(); } }
     else if(act === 'admin-login' || act === 'admin-create'){
       var em = document.getElementById('ecAdmEmail').value.trim(), pw = document.getElementById('ecAdmPw').value; if(!em || !pw){ msg('عمّر الإيميل وكلمة السر'); return; }
-      msg('⏳ ...', true); var r = await adminConnect(em, pw, act === 'admin-create'); lsSet(K.hub, '1'); await renderPanel();
+      msg('⏳ ...', true); var r = await adminConnect(em, pw, act === 'admin-create'); lsSet(K.hub, '1'); await renderPanel(); saveVault(true);
       if(!r.authorized){ var m2 = document.getElementById('ecMsg'); if(m2){ m2.style.color = '#b00020'; m2.textContent = 'تم الدخول. دابا انسخ UID فوق وحطو فقواعد Firebase ثم انشرها، وعاود حدّث.'; } }
     }
+    else if(act === 'vault-save'){ msg('⏳ ...', true); var vok = await saveVault(true); msg(vok ? '✅ تحفظات نسخة الاسترجاع' : '❌ ' + (lsGet(K.vaulterr) || 'ما تحفظاتش'), vok); if(vok) renderPanel(); }
+    else if(act === 'recover'){ await offerVaultRecovery(true); renderPanel(); }
     else if(act === 'admin-out'){ if(confirm('تقطع الربط مع حساب المدير على هاد الجهاز؟')){ lsDel(K.adm); lsDel(K.hub); renderPanel(); } }
     else if(act === 'legacy-del'){ if(confirm('حذف رمز الموظف القديم؟')){ await EMP.clear(); renderPanel(); } }
     else if(act === 'copyrules'){
@@ -16984,12 +17498,111 @@ function mountPanel(){
   }catch(e){ console.error(e); }
 }
 
+
+/* =====================  نسخة الاسترجاع (Vault)  =====================
+   رمز المزامنة + رابط القاعدة + مفاتيح الذكاء الاصطناعي، مشفّرة بالـPIN ومحفوظة فحساب المدير.
+   بعد أي مسح: إيميل + كلمة سر + الـPIN القديم = كلشي كيرجع (بلا ما تقلّب على المفاتيح). */
+var VENC = new TextEncoder(), VDEC = new TextDecoder();
+function b64e(u8){ var t = ''; u8.forEach(function(b){ t += String.fromCharCode(b); }); return btoa(t); }
+function b64d(t){ return Uint8Array.from(atob(t), function(c){ return c.charCodeAt(0); }); }
+async function vKey(pin, salt){
+  var km = await crypto.subtle.importKey('raw', VENC.encode(String(pin)), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2', salt: salt, iterations: 310000, hash: 'SHA-256'}, km, {name:'AES-GCM', length: 256}, false, ['encrypt','decrypt']);
+}
+async function vSeal(obj, pin){
+  var salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), k = await vKey(pin, salt);
+  var ct = new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM', iv: iv}, k, VENC.encode(JSON.stringify(obj))));
+  return {v:1, salt: b64e(salt), iv: b64e(iv), ct: b64e(ct), ts: nowTs()};
+}
+async function vOpen(rec, pin){
+  var k = await vKey(pin, b64d(rec.salt));
+  return JSON.parse(VDEC.decode(await crypto.subtle.decrypt({name:'AES-GCM', iv: b64d(rec.iv)}, k, b64d(rec.ct))));
+}
+var VKEYS = [['gemini','getApiKey','setApiKey'], ['groq','getGroqKey','setGroqKey'], ['hf','getHfKey','setHfKey'], ['hfUrl','getHfUrl','setHfUrl'], ['gcal','getGcalClientId','setGcalClientId'], ['gtts','getGttsKey','setGttsKey']];
+function vaultPayload(){
+  var p = {code: '', url: '', keys: {}};
+  try{ var c = G.getSyncCode && G.getSyncCode(); if(c && G.syncCodeStrong && G.syncCodeStrong(c)) p.code = c; }catch(e){}
+  try{ p.url = G.getFirebaseDbUrl ? G.getFirebaseDbUrl() : ''; }catch(e){}
+  VKEYS.forEach(function(r){ try{ var v = G[r[1]] ? G[r[1]]() : ''; if(v) p.keys[r[0]] = v; }catch(e){} });
+  return p;
+}
+var vaultBusy = false, vaultLast = 0;
+async function saveVault(force){
+  if(!adminRole() || vaultBusy) return false;
+  var s = admSess(); if(!s) return false;
+  var pin = null; try{ pin = SESSION_PIN; }catch(e){}
+  if(!pin) return false;
+  if(!force && nowTs() - vaultLast < 20*60*1000) return true;
+  var pl = vaultPayload(); if(!pl.code && !Object.keys(pl.keys).length) return false;
+  vaultBusy = true;
+  try{
+    var tok = await adminToken(), rec = await vSeal(pl, pin);
+    await dbReq('PUT','emp_v1/vault/'+s.uid, tok, rec);
+    vaultLast = nowTs(); lsSet(K.vaultts, String(vaultLast)); lsDel(K.vaulterr); return true;
+  }catch(e){ lsSet(K.vaulterr, arErr(e)); logLine('⚠️ حفظ نسخة الاسترجاع تعثّر: ' + arErr(e)); return false; }
+  finally{ vaultBusy = false; }
+}
+async function recoverFromVault(email, pw, oldPin){
+  var j = await idp('signInWithPassword', {email: email, password: pw, returnSecureToken: true});
+  var s = mkSess(j); s.email = email;
+  var rec = await dbReq('GET','emp_v1/vault/'+s.uid, s.idToken);
+  if(!rec){ var e0 = new Error('NO_VAULT'); e0.code = 'NO_VAULT'; throw e0; }
+  var pl; try{ pl = await vOpen(rec, String(oldPin)); }catch(e){ var e1 = new Error('BAD_PIN'); e1.code = 'BAD_PIN'; throw e1; }
+  var applied = [];
+  if(pl.url && G.setFirebaseDbUrl) G.setFirebaseDbUrl(pl.url);
+  if(pl.code && G.setSyncCode){ G.setSyncCode(pl.code); applied.push('رمز المزامنة'); }
+  VKEYS.forEach(function(r){ if(pl.keys && pl.keys[r[0]] && G[r[2]]){ G[r[2]](pl.keys[r[0]]); applied.push(r[0]); } });
+  jset(K.adm, s);
+  return {applied: applied, hasCode: !!pl.code};
+}
+function offerVaultRecovery(manual){
+  return new Promise(function(resolve){
+    if(!htmlKey() || document.getElementById('empRecBox')) return resolve('skip');
+    if(!manual){ var lastSkip = 0; try{ lastSkip = +(window.localStorage.getItem('yunus_restore_skip') || 0); }catch(e){} if(nowTs() - lastSkip < 12*3600*1000) return resolve('skip'); }
+    var d = document.createElement('div'); d.id = 'empRecBox';
+    d.style.cssText = 'position:fixed;inset:0;z-index:2147483100;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;padding:18px';
+    d.innerHTML = '<div style="background:#fff;color:#222;border-radius:16px;padding:18px;width:100%;max-width:370px;direction:rtl">'
+      + '<h3 style="margin:0 0 6px">♻️ استرجاع بعد المسح</h3><div style="font-size:12.5px;color:#555;margin-bottom:10px">دخل حساب المدير والرمز القديم (PIN) باش يرجعو رمز المزامنة والمفاتيح والبيانات، بلا ما تقلّب عليهم.</div>'
+      + '<input id="rcEmail" type="email" dir="ltr" placeholder="إيميل حساب المدير" autocomplete="username" style="width:100%;margin-bottom:8px">'
+      + '<input id="rcPw" type="password" dir="ltr" placeholder="كلمة السر" autocomplete="current-password" style="width:100%;margin-bottom:8px">'
+      + '<input id="rcPin" type="password" inputmode="numeric" maxlength="4" dir="ltr" placeholder="الرمز القديم (PIN) — 4 أرقام" style="width:100%;margin-bottom:8px">'
+      + '<div id="rcMsg" style="font-size:12.5px;min-height:18px;color:#b00020;margin-bottom:8px"></div>'
+      + '<div style="display:flex;gap:6px"><button id="rcGo" class="btn-primary" style="flex:2">استرجاع</button><button id="rcSkip" class="btn-ghost" style="flex:1">تخطّي</button></div></div>';
+    document.body.appendChild(d);
+    var msg = function(t, ok){ var m = document.getElementById('rcMsg'); m.style.color = ok ? '#1b7f3b' : '#b00020'; m.textContent = t; };
+    document.getElementById('rcSkip').onclick = function(){ try{ window.localStorage.setItem('yunus_restore_skip', String(nowTs())); }catch(e){} d.remove(); resolve('skip'); };
+    document.getElementById('rcGo').onclick = async function(){
+      var em = document.getElementById('rcEmail').value.trim(), pw = document.getElementById('rcPw').value, pn = document.getElementById('rcPin').value.trim();
+      if(!em || !pw || pn.length < 4){ msg('عمّر الإيميل وكلمة السر والـPIN القديم'); return; }
+      msg('⏳ كنسترجع...', true);
+      try{
+        var r = await recoverFromVault(em, pw, pn);
+        if(!r.hasCode){ d.remove(); say('تسترجعو المفاتيح فقط (ما كاينش رمز مزامنة فالنسخة). دخل رمز المزامنة من الإعدادات.'); resolve('skip'); return; }
+        msg('⏳ كنجيب البيانات من السحابة...', true);
+        var pull = await new Promise(function(res){ if(typeof G.cloudPull !== 'function') return res({st: 'skip'}); G.cloudPull(function(st, det){ res({st: st, det: det}); }); });
+        try{ await saveVault(true); }catch(e){}
+        d.remove();
+        say(pull.st === 'ok' ? '✅ تسترجع كلشي: ' + r.applied.join('، ') + ' + البيانات من السحابة.' : '✅ تسترجعو ' + r.applied.join('، ') + '. البيانات: ' + (pull.det || pull.st) + ' — جرّب ⚙️ ← المزامنة ← استرجاع.');
+        resolve('done');
+      }catch(e){ msg(arErr(e)); }
+    };
+  });
+}
+G.__offerVaultRecovery = function(){ return offerVaultRecovery(false); };
+
 /* =====================  الربط مع التطبيق الأصلي (بلا تعديل فمنطقو)  ===================== */
 function wrap(name, make){ try{ if(typeof G[name] === 'function'){ var orig = G[name]; G[name] = make(orig); } }catch(e){ console.error('wrap '+name, e); } }
 wrap('unlockApp', function(orig){ return function(){
   onUnlock();
   var r = orig.apply(this, arguments);
   try{ if(empActive()){ mountPill(); try{ applyEmpUi(); }catch(e){} startEmpLoop(); } else if(isHub()) startHubLoop(); }catch(e){ console.error(e); }
+  try{ if(adminRole()){
+    if(admSess()) setTimeout(function(){ saveVault(false); }, 5000);
+    if(navigator.storage && navigator.storage.persisted){ navigator.storage.persisted().then(function(pst){
+      G.__storagePersisted = pst; var standalone = G.matchMedia && G.matchMedia('(display-mode: standalone)').matches, nat = G.Capacitor && G.Capacitor.isNativePlatform && G.Capacitor.isNativePlatform();
+      if(!pst && !standalone && !nat && nowTs() - parseInt(lsGet(K.persistWarn) || '0', 10) > 24*3600*1000){ lsSet(K.persistWarn, String(nowTs())); toast('⚠️ المتصفح ما ضامنش بقاء البيانات. ثبّت التطبيق (Install) أو استعمل APK.'); }
+    }).catch(function(){}); }
+  } }catch(e){}
   return r; }; });
 wrap('applyRolePermissions', function(orig){ return function(){
   var r = orig.apply(this, arguments);
@@ -17000,7 +17613,8 @@ wrap('scheduleCloudSync', function(orig){ return function(){
   var r = orig.apply(this, arguments);
   try{ if(isHub()) hubChanged(); }catch(e){}
   return r; }; });
-['cloudPush','cloudPull','autoRestoreFromCloud','vaultSave'].forEach(function(n){ wrap(n, function(orig){ return function(){
+wrap('vaultSave', function(orig){ return function(){ if(empActive()) return Promise.resolve(); var r = orig.apply(this, arguments); try{ setTimeout(function(){ saveVault(true); }, 1500); }catch(e){} return r; }; });
+['cloudPush','cloudPull','autoRestoreFromCloud'].forEach(function(n){ wrap(n, function(orig){ return function(){
   if(empActive()) return Promise.resolve();       // جهاز الموظف عمرو كيتواصل مع نسخة المدير الكاملة
   return orig.apply(this, arguments); }; }); });
 
@@ -17011,12 +17625,12 @@ try{
     + '.emp-ro input,.emp-ro select,.emp-ro textarea,.emp-ro .btn-primary{pointer-events:none;opacity:.55}';
   document.head.appendChild(st);
 }catch(e){}
-try{ injectLockLink(); mountPanel(); }catch(e){ console.error(e); }
+try{ injectLockLink(); mountPanel(); var skb = document.getElementById('saveKeyBtn'); if(skb) skb.addEventListener('click', function(){ setTimeout(function(){ saveVault(true); }, 1500); }); }catch(e){ console.error(e); }
 
 /* واجهة للاختبار */
 G.EMPCLOUD = {SEC: SEC, K: K, buildFeed: buildFeed, publishAll: publishAll, processInbox: processInbox, syncEmp: syncEmp,
   adminConnect: adminConnect, createEmployee: createEmployee, updateEmployee: updateEmployee, listEmployees: listEmployees,
-  empLogin: empLogin, rulesText: rulesText, listRequests: listRequests, decideRequest: decideRequest, onUnlock: onUnlock, wipeEmployeeData: wipeEmployeeData, empActive: empActive, isHub: isHub, applyOp: applyOp, h32: h32};
+  empLogin: empLogin, rulesText: rulesText, saveVault: saveVault, recoverFromVault: recoverFromVault, vaultPayload: vaultPayload, listRequests: listRequests, decideRequest: decideRequest, onUnlock: onUnlock, wipeEmployeeData: wipeEmployeeData, empActive: empActive, isHub: isHub, applyOp: applyOp, h32: h32};
 })();
 
 </script>
