@@ -4703,11 +4703,11 @@ function appendTextWithTables(container, text){
 
     const dlBtn = document.createElement('button');
     dlBtn.className = 'table-download-btn';
-    dlBtn.innerHTML = '⬇️ تحميل الجدول (CSV)';
+    dlBtn.innerHTML = '👁 معاينة الجدول (CSV)';
     dlBtn.addEventListener('click', ()=>{
       const csv = rows.map(r=> r.map(c=> '"'+String(c).replace(/"/g,'""')+'"').join(',')).join('\n');
       const blob = new Blob(['\uFEFF'+csv], {type:'text/csv;charset=utf-8;'});
-      shareImageBlob(blob, 'جدول-'+Date.now()+'.csv');
+      openCsvPreview('جدول', 'جدول-'+Date.now()+'.csv', blob);
     });
     container.appendChild(dlBtn);
 
@@ -5625,7 +5625,7 @@ function appendMetreCard(container, jsonText){
   };
   const btnRow = document.createElement('div');
   btnRow.style.cssText = 'display:flex; gap:6px; margin-top:10px; flex-wrap:wrap;';
-  [['👁 Excel', ()=> generateExcelReport(rep)], ['👁 PDF', ()=> generatePdfReport(rep)], ['⬇️ Word', ()=> generateWordReport(rep)]].forEach(([lbl, fn])=>{
+  [['👁 Excel', ()=> generateExcelReport(rep)], ['👁 PDF', ()=> generatePdfReport(rep)], ['👁 Word', ()=> generateWordReport(rep)]].forEach(([lbl, fn])=>{
     const b = document.createElement('button'); b.className = 'btn-ghost'; b.style.cssText = 'padding:8px 14px; font-size:12.5px;'; b.textContent = lbl; b.addEventListener('click', fn); btnRow.appendChild(b);
   });
   wrap.appendChild(btnRow);
@@ -5643,7 +5643,7 @@ function appendReportAction(container, jsonText){
     wrap.innerHTML = `<span class="appt-action-icon">📊</span> جهزت تقرير "<strong>${escapeHtml(data.title)}</strong>" — اضغطي للمعاينة قبل التحميل:`;
     const btnRow = document.createElement('div');
     btnRow.style.cssText = 'display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;';
-    const labels = {excel:'👁 Excel', pdf:'👁 PDF', word:'⬇️ Word'};
+    const labels = {excel:'👁 Excel', pdf:'👁 PDF', word:'👁 Word'};
     formats.forEach(fmt=>{
       if(!labels[fmt]) return;
       const btn = document.createElement('button');
@@ -5917,14 +5917,10 @@ function generateWordReport(data){
     ${data.summary ? '<p>'+escapeHtml(data.summary)+'</p>' : ''}
   </body></html>`;
   const blob = new Blob(['\ufeff', html], {type:'application/msword'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = (data.title||'تقرير').replace(/[\\/:*?"<>|]/g,'-') + '.doc';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  const fname = (data.title||'تقرير').replace(/[\\/:*?"<>|]/g,'-') + '.doc';
+  openFilePreview({title: data.title || 'تقرير', first: 'word', noEdit: true, variants: [{key: 'word', label: 'Word', filename: fname,
+    render: async ()=>{ const w = document.createElement('div'); w.style.cssText = 'background:#fff;color:#000;margin:12px auto;max-width:900px;padding:18px;box-shadow:0 1px 6px rgba(0,0,0,.25);direction:rtl;overflow:auto;'; w.innerHTML = html.replace(/^[\s\S]*?<body[^>]*>/i, '').replace(/<\/body>[\s\S]*$/i, ''); return w; },
+    blob: async ()=> blob}]});
 }
 
 function appendAppointmentAction(container, jsonText){
@@ -10038,12 +10034,8 @@ function buildIcs(list){
   return lines.map(icsFold).join('\r\n') + '\r\n';
 }
 function downloadIcs(list, filename){
-  const blob = new Blob([buildIcs(list)], {type:'text/calendar;charset=utf-8'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = filename || 'mawaid.ics';
-  document.body.appendChild(a); a.click(); document.body.removeChild(a);
-  setTimeout(()=>URL.revokeObjectURL(url), 4000);
+  const text = buildIcs(list), blob = new Blob([text], {type:'text/calendar;charset=utf-8'});
+  openIcsPreview(text, filename || 'mawaid.ics', blob);
 }
 function gcalTemplateUrl(appt){
   const s = new Date(appt.dt), e = new Date(s.getTime() + 60*60000);
@@ -10285,7 +10277,7 @@ document.getElementById('exportReportBtn').addEventListener('click', ()=>{
   }
   const csv = rows.map(r=> r.map(c=> '"'+String(c).replace(/"/g,'""')+'"').join(',')).join('\n');
   const blob = new Blob(['\uFEFF'+csv], {type:'text/csv;charset=utf-8;'});
-  shareImageBlob(blob, 'تقرير-محاسبي-ALIOUA-BTP-'+new Date().toISOString().slice(0,10)+'.csv');
+  openCsvPreview('تقرير محاسبي', 'تقرير-محاسبي-ALIOUA-BTP-'+new Date().toISOString().slice(0,10)+'.csv', blob);
 });
 
 document.getElementById('txAddBtn').addEventListener('click', ()=>{
@@ -11241,7 +11233,7 @@ document.getElementById('invoicesListWrap')?.addEventListener('click', (e)=>{
     const inv = loadPdfInvoices().find(i=>i.id === id);
     if(!inv) return;
     const doc = buildInvoicePdf(inv);
-    if(doc) doc.save('facture-' + inv.invNumber + '.pdf');
+    if(doc) previewPdfDoc(doc, 'facture-' + inv.invNumber + '.pdf', 'Facture ' + inv.invNumber);
   }else if(act === 'print'){
     const inv = loadPdfInvoices().find(i=>i.id === id);
     if(!inv) return;
@@ -11310,7 +11302,7 @@ document.getElementById('invGeneratePdfBtn')?.addEventListener('click', ()=>{
   document.getElementById('invNumber').value = nextInvoiceNumber(invDate);   // الرقم الموالي جاهز للفاتورة الجاية
   try{ renderCustomers(); }catch(e){}
 
-  doc.save('facture-' + invNumber + '.pdf');
+  previewPdfDoc(doc, 'facture-' + invNumber + '.pdf', 'Facture ' + invNumber);
 });
 
 document.querySelector('.sub-nav-btn[data-sub="subInvoices"]')?.addEventListener('click', ()=>{
@@ -12421,7 +12413,7 @@ y += h;
   const dueColor = due>0 ? '#b4201e' : '#1e64a0';
   docTextSmart(doc, 'الرصيد المستحق: ' + fmtMAD(due) + ' درهم', marginR, y, {fontSize:11, bold:true, align:'right', jsAlign:'right', color:dueColor});
 
-  doc.save('كشف-حساب-' + sup.name.replace(/\s+/g,'-') + '-' + new Date().toISOString().slice(0,10) + '.pdf');
+  previewPdfDoc(doc, 'كشف-حساب-' + sup.name.replace(/\s+/g,'-') + '-' + new Date().toISOString().slice(0,10) + '.pdf', 'كشف حساب — ' + sup.name);
 }
 
 const _pyOpen = {};
@@ -14097,7 +14089,7 @@ function generatePayslipPdf(worker, from, to){
   doc.setTextColor(30,100,160);
   doc.text('Total à payer: ' + fmtMAD(total) + ' Dh', 15, y);
 
-  doc.save('fiche-paie-' + worker.name.replace(/\s+/g,'-') + '-' + to + '.pdf');
+  previewPdfDoc(doc, 'fiche-paie-' + worker.name.replace(/\s+/g,'-') + '-' + to + '.pdf', 'Fiche de paie — ' + worker.name);
 }
 
 /* ---------- سيولة / Caisse ---------- */
@@ -15670,7 +15662,7 @@ function accountantCsvText(){
   return '\ufeff' + rows.map(r=> r.map(q).join(';')).join('\r\n');
 }
 function exportAccountantCsv(){
-  downloadBlob(new Blob([accountantCsvText()], {type:'text/csv;charset=utf-8'}), 'ALIOUA-BTP-export-comptable-' + todayStr() + '.csv');
+  openCsvPreview('تصدير محاسبي', 'ALIOUA-BTP-export-comptable-' + todayStr() + '.csv', new Blob([accountantCsvText()], {type:'text/csv;charset=utf-8'}));
 }
 function renderControlPanel(){
   const anchor = document.getElementById('accountingChartWrap'); if(!anchor) return;
@@ -16523,8 +16515,8 @@ function loadLib(){
 function imgSize(url){ return new Promise(function(res){ var im = new Image(); im.onload = function(){ res({w: im.naturalWidth || 1, h: im.naturalHeight || 1}); }; im.onerror = function(){ res(null); }; im.src = url; }); }
 
 /* ---------- 3) البناء ---------- */
-async function build(spec){
-  await loadLib();
+async function build(spec, backend){
+  if(!backend) await loadLib();
   var d = normalize(spec), rtl = d.rtl, T = TXT[d.lang], LANG = T.lang;
   var pk = pickTheme(d), TH = pk.t, C = TH.c, CH = chartColors(C);
   var fp = TH.fonts[rtl ? 'ar' : 'lat'], FH = fp[0], FB = fp[1];
@@ -16535,7 +16527,7 @@ async function build(spec){
   if(/^data:image\//.test(logoUrl)){ var sz = await imgSize(logoUrl); logo = {data: logoUrl.replace(/^data:/, ''), ar: sz ? sz.w / sz.h : 2.9}; }
   var logoBox = function(maxW, maxH){ var a = logo.ar, w = maxW, h = w / a; if(h > maxH){ h = maxH; w = h * a; } return {w: w, h: h}; };
 
-  var pptx = new G.PptxGenJS();
+  var pptx = backend || new G.PptxGenJS();
   pptx.layout = 'LAYOUT_16x9';
   pptx.title = d.title; pptx.subject = d.subtitle; pptx.author = company; pptx.company = company.replace(/&/g, '&amp;');
   pptx.theme = {headFontFace: FH, bodyFontFace: FB};
@@ -16785,6 +16777,7 @@ async function build(spec){
     if(slide && s.notes) slide.addNotes(s.notes);
   });
 
+  if(backend) return backend;
   var blob = await pptx.write({outputType: 'blob'});
   try{   // كنحيدو مدخلات المجلدات من الـzip (بعض البرامج السحابية كترفضها)
     var JZ = G.JSZip;
@@ -16796,6 +16789,184 @@ async function build(spec){
     }
   }catch(e){ console.warn('zip cleanup skipped', e); }
   return blob;
+}
+
+/* ---------- معاينة العرض قبل التحميل: نفس build() كيخدم على "مسجّل" بدل PptxGenJS، والنتيجة كتترسم HTML بنفس الإحداثيات ---------- */
+function makeRecorder(){
+  var rec = {masters: {}, slides: [], charts: {BAR: 'bar', LINE: 'line', PIE: 'pie', DOUGHNUT: 'doughnut'}};
+  rec.defineSlideMaster = function(o){ rec.masters[o.title] = o; };
+  rec.addSlide = function(o){
+    var s = {master: (o && o.masterName) || '', items: [], notes: ''};
+    s.addText = function(t, op){ s.items.push({k: 'text', t: t, o: op || {}}); };
+    s.addShape = function(n, op){ s.items.push({k: 'shape', n: n, o: op || {}}); };
+    s.addImage = function(op){ s.items.push({k: 'image', o: op || {}}); };
+    s.addTable = function(rows, op){ s.items.push({k: 'table', rows: rows, o: op || {}}); };
+    s.addChart = function(t, d, op){ s.items.push({k: 'chart', t: t, d: d, o: op || {}}); };
+    s.addNotes = function(n){ s.notes = String(n || ''); };
+    rec.slides.push(s); return s;
+  };
+  rec.write = function(){ return Promise.resolve(null); };
+  return rec;
+}
+function hx(c){ return c ? '#' + String(c).replace('#', '') : 'transparent'; }
+function pxPos(o){ return 'left:' + (o.x * 96) + 'px;top:' + (o.y * 96) + 'px;width:' + (o.w * 96) + 'px;height:' + (o.h * 96) + 'px;'; }
+function ffam(face){ return "'" + String(face || 'Arial').replace(/'/g, '') + "',Tahoma,'Segoe UI',Arial,sans-serif"; }
+function pvShape(st, name, o){
+  var e = el('div', 'position:absolute;box-sizing:border-box;' + pxPos(o));
+  var ln = o.line, lw = ln && ln.width ? ln.width * 96 / 72 : 0;
+  e.style.background = (o.fill && o.fill.color) ? hx(o.fill.color) : 'transparent';
+  if(name === 'line'){
+    e.style.background = 'transparent'; lw = Math.max(1, lw);
+    if(!(o.h > 0.001)){ e.style.height = '0'; e.style.borderTop = lw + 'px solid ' + hx(ln && ln.color); }
+    else if(!(o.w > 0.001)){ e.style.width = '0'; e.style.borderLeft = lw + 'px solid ' + hx(ln && ln.color); }
+  } else {
+    if(ln && ln.color && lw > 0) e.style.border = lw + 'px solid ' + hx(ln.color);
+    if(o.h * 96 < 1) e.style.minHeight = '1px';
+    if(name === 'ellipse') e.style.borderRadius = '50%';
+    if(name === 'roundRect') e.style.borderRadius = Math.min((o.rectRadius || 0.1) * 96, Math.min(o.w, o.h) * 48) + 'px';
+  }
+  st.appendChild(e);
+}
+function pvText(st, text, o){
+  var vmap = {top: 'flex-start', middle: 'center', bottom: 'flex-end'};
+  var e = el('div', 'position:absolute;box-sizing:border-box;display:flex;flex-direction:column;justify-content:' + (vmap[o.valign || 'top'] || 'flex-start') + ';overflow:visible;' + pxPos(o)
+    + 'padding:' + (o.margin == null ? '3.6pt 7.2pt' : o.margin + 'pt') + ';');
+  var runs = Array.isArray(text) ? text : [{text: String(text == null ? '' : text), options: {}}], paras = [], cur = [];
+  runs.forEach(function(r){ cur.push(r); if(r.options && r.options.breakLine){ paras.push(cur); cur = []; } });
+  if(cur.length) paras.push(cur);
+  var rtl = !!o.rtlMode;
+  paras.forEach(function(pr){
+    var po = (pr[0] && pr[0].options) || {}, fs = (po.fontSize || o.fontSize || 18) * 96 / 72;
+    var p = el('div', 'position:relative;font-size:' + fs + 'px;line-height:1.2;margin:0 0 ' + ((po.paraSpaceAfter || 0) * 96 / 72) + 'px;text-align:' + (o.align || (rtl ? 'right' : 'left')) + ';direction:' + (rtl ? 'rtl' : 'ltr')
+      + ';font-family:' + ffam(po.fontFace || o.fontFace) + ';color:' + hx(po.color || o.color || '000000') + ';' + ((po.bold != null ? po.bold : o.bold) ? 'font-weight:700;' : '') + ((po.italic != null ? po.italic : o.italic) ? 'font-style:italic;' : '') + 'white-space:pre-wrap;overflow-wrap:break-word;');
+    if(po.bullet){ var ind = ((po.bullet && po.bullet.indent) || 18) * 96 / 72; p.style[rtl ? 'paddingRight' : 'paddingLeft'] = ind + 'px'; p.appendChild(el('span', 'position:absolute;' + (rtl ? 'right' : 'left') + ':0;top:0;', '\u2022')); }
+    pr.forEach(function(r){ var op = r.options || {}, sp = el('span', (op.color ? 'color:' + hx(op.color) + ';' : '') + (op.bold ? 'font-weight:700;' : ''), r.text); p.appendChild(sp); });
+    e.appendChild(p);
+  });
+  st.appendChild(e);
+}
+function pvImage(st, o){
+  var src = o.data ? (/^data:/.test(o.data) ? o.data : 'data:' + o.data) : (o.path || ''); if(!src) return;
+  var im = el('img', 'position:absolute;object-fit:fill;' + pxPos(o)); im.src = src; st.appendChild(im);
+}
+function pvTable(st, rows, o){
+  var t = el('table', 'position:absolute;left:' + (o.x * 96) + 'px;top:' + (o.y * 96) + 'px;width:' + (o.w * 96) + 'px;border-collapse:collapse;table-layout:fixed;direction:ltr;font-family:' + ffam(o.fontFace) + ';font-size:' + ((o.fontSize || 12) * 96 / 72) + 'px;');
+  var cg = el('colgroup'); (o.colW || []).forEach(function(w){ var c = document.createElement('col'); c.style.width = (w * 96) + 'px'; cg.appendChild(c); }); t.appendChild(cg);
+  var bc = hx(o.border && o.border.color || 'D9DEE4'), bw = ((o.border && o.border.pt) || 0.5) * 96 / 72, pm = o.margin, pad = Array.isArray(pm) ? (pm[0] * 96) + 'px ' + (pm[1] * 96) + 'px' : '5px 9px';
+  rows.forEach(function(r){
+    var tr = document.createElement('tr'); if(o.rowH) tr.style.height = (o.rowH * 96) + 'px';
+    r.forEach(function(c){
+      var co = c.options || {}, td = el('td', 'border:' + bw + 'px solid ' + bc + ';padding:' + pad + ';vertical-align:' + (co.valign || 'middle') + ';text-align:' + (co.align || 'left') + ';color:' + hx(co.color || '000000') + ';background:' + ((co.fill && co.fill.color) ? hx(co.fill.color) : 'transparent') + ';' + (co.bold ? 'font-weight:700;' : '') + 'direction:' + (o.rtlMode ? 'rtl' : 'ltr') + ';word-wrap:break-word;', c.text);
+      tr.appendChild(td);
+    });
+    t.appendChild(tr);
+  });
+  st.appendChild(t);
+}
+function niceMax(m){ if(!(m > 0)) return 1; var p = Math.pow(10, Math.floor(Math.log(m) / Math.LN10)), f = m / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; }
+function nfmt(v){ return (Math.round(v * 100) / 100).toLocaleString('en-US'); }
+function escX(s){ return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+function pvChart(st, type, data, o){
+  var W = o.w * 96, H = o.h * 96, cols = (o.chartColors || []).map(hx), pie = type === 'pie' || type === 'doughnut', ser = data || [];
+  var legR = o.showLegend && o.legendPos === 'r', legB = o.showLegend && !legR;
+  var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" font-family="Arial,Tahoma,sans-serif">';
+  var labels = (ser[0] && ser[0].labels) || [];
+  if(pie){
+    var vals = (ser[0] && ser[0].values) || [], tot = vals.reduce(function(a, b){ return a + b; }, 0) || 1, cx = (legR ? (W - 160) / 2 : W / 2), cy = H / 2, R = Math.min(cx, cy) - 14, a0 = -Math.PI / 2;
+    vals.forEach(function(v, i){
+      var a1 = a0 + v / tot * Math.PI * 2, x0 = cx + R * Math.cos(a0), y0 = cy + R * Math.sin(a0), x1 = cx + R * Math.cos(a1), y1 = cy + R * Math.sin(a1), big = (a1 - a0) > Math.PI ? 1 : 0;
+      svg += (vals.length === 1) ? '<circle cx="' + cx + '" cy="' + cy + '" r="' + R + '" fill="' + cols[i % cols.length] + '"/>' : '<path d="M' + cx + ',' + cy + ' L' + x0 + ',' + y0 + ' A' + R + ',' + R + ' 0 ' + big + ' 1 ' + x1 + ',' + y1 + ' Z" fill="' + cols[i % cols.length] + '" stroke="#fff" stroke-width="1.5"/>';
+      if(v / tot > 0.05){ var am = (a0 + a1) / 2, rr = R * (type === 'doughnut' ? 0.78 : 0.62); svg += '<text x="' + (cx + rr * Math.cos(am)) + '" y="' + (cy + rr * Math.sin(am) + 4) + '" font-size="13" fill="#fff" text-anchor="middle" font-weight="700">' + Math.round(v / tot * 100) + '%</text>'; }
+      a0 = a1;
+    });
+    if(type === 'doughnut') svg += '<circle cx="' + cx + '" cy="' + cy + '" r="' + (R * 0.5) + '" fill="#fff"/>';
+    if(o.showLegend) labels.forEach(function(l, i){ svg += '<rect x="' + (W - 150) + '" y="' + (30 + i * 22) + '" width="12" height="12" fill="' + cols[i % cols.length] + '"/><text x="' + (W - 132) + '" y="' + (41 + i * 22) + '" font-size="12" fill="#374151">' + escX(l) + '</text>'; });
+  } else {
+    var L0 = 60, T0 = 16, B0 = 34 + (legB ? 26 : 0), pw = W - L0 - 16, ph = H - T0 - B0, mx = 0;
+    ser.forEach(function(s){ s.values.forEach(function(v){ if(v > mx) mx = v; }); }); mx = niceMax(mx);
+    for(var g = 0; g <= 5; g++){ var yy = T0 + ph - ph * g / 5; svg += '<line x1="' + L0 + '" y1="' + yy + '" x2="' + (W - 16) + '" y2="' + yy + '" stroke="#E5E7EB"/><text x="' + (L0 - 8) + '" y="' + (yy + 4) + '" font-size="11" fill="#6B7280" text-anchor="end">' + nfmt(mx * g / 5) + '</text>'; }
+    var n = labels.length || 1, gw = pw / n;
+    labels.forEach(function(l, i){ svg += '<text x="' + (L0 + gw * (i + 0.5)) + '" y="' + (T0 + ph + 18) + '" font-size="12" fill="#6B7280" text-anchor="middle">' + escX(String(l).slice(0, 16)) + '</text>'; });
+    if(type === 'line'){
+      ser.forEach(function(s, si){
+        var pts = s.values.map(function(v, i){ return [L0 + gw * (i + 0.5), T0 + ph - ph * v / mx]; });
+        svg += '<polyline fill="none" stroke="' + cols[si % cols.length] + '" stroke-width="3" points="' + pts.map(function(p){ return p.join(','); }).join(' ') + '"/>';
+        pts.forEach(function(p, i){ svg += '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="4.5" fill="' + cols[si % cols.length] + '"/>'; if(o.showValue) svg += '<text x="' + p[0] + '" y="' + (p[1] - 9) + '" font-size="11" fill="#1F2933" text-anchor="middle">' + nfmt(s.values[i]) + '</text>'; });
+      });
+    } else {
+      var ns = ser.length || 1, bw = gw * 0.62 / ns;
+      ser.forEach(function(s, si){ s.values.forEach(function(v, i){
+        var h = ph * v / mx, x = L0 + gw * i + gw * 0.19 + bw * si, y = T0 + ph - h;
+        svg += '<rect x="' + x + '" y="' + y + '" width="' + bw + '" height="' + h + '" fill="' + cols[si % cols.length] + '"/>';
+        if(o.showValue) svg += '<text x="' + (x + bw / 2) + '" y="' + (y - 5) + '" font-size="11" fill="#1F2933" text-anchor="middle">' + nfmt(v) + '</text>';
+      }); });
+    }
+    if(legB) ser.forEach(function(s, si){ var lx = W / 2 - ser.length * 60 + si * 120; svg += '<rect x="' + lx + '" y="' + (H - 18) + '" width="12" height="12" fill="' + cols[si % cols.length] + '"/><text x="' + (lx + 17) + '" y="' + (H - 8) + '" font-size="12" fill="#374151">' + escX(s.name || '') + '</text>'; });
+  }
+  svg += '</svg>';
+  var box = el('div', 'position:absolute;left:' + (o.x * 96) + 'px;top:' + (o.y * 96) + 'px;width:' + W + 'px;height:' + H + 'px;'); box.innerHTML = svg; st.appendChild(box);
+}
+function pvDraw(st, ob){
+  if(ob.rect) pvShape(st, 'rect', ob.rect);
+  else if(ob.line) pvShape(st, 'line', ob.line);
+  else if(ob.text) pvText(st, ob.text.text, ob.text.options || {});
+  else if(ob.image) pvImage(st, ob.image);
+}
+function pvSlide(rec, s, idx){
+  var m = rec.masters[s.master] || {}, wrap = el('div', 'display:flex;flex-direction:column;align-items:center;gap:6px;max-width:100%;');
+  wrap.appendChild(el('div', 'font-size:12px;color:#6b7280;direction:rtl;', 'شريحة ' + (idx + 1) + ' / ' + rec.slides.length));
+  var outer = el('div', 'position:relative;flex:none;overflow:hidden;box-shadow:0 2px 10px rgba(0,0,0,.28);background:#fff;'); outer.className = 'ydp-outer';
+  var st = el('div', 'position:absolute;left:0;top:0;width:960px;height:540px;transform-origin:0 0;overflow:hidden;background:' + hx((m.background && m.background.color) || 'FFFFFF') + ';');
+  outer.appendChild(st);
+  (m.objects || []).forEach(function(ob){ pvDraw(st, ob); });
+  s.items.forEach(function(it){
+    if(it.k === 'shape') pvShape(st, it.n, it.o);
+    else if(it.k === 'text') pvText(st, it.t, it.o);
+    else if(it.k === 'image') pvImage(st, it.o);
+    else if(it.k === 'table') pvTable(st, it.rows, it.o);
+    else if(it.k === 'chart') pvChart(st, it.t, it.d, it.o);
+  });
+  if(m.slideNumber){ var sn = m.slideNumber; pvText(st, String(idx + 1), {x: sn.x, y: sn.y, w: sn.w, h: sn.h, fontFace: sn.fontFace, fontSize: sn.fontSize, color: sn.color, align: sn.align, valign: 'middle', margin: 0}); }
+  wrap.appendChild(outer);
+  if(s.notes){ var nt = el('div', 'max-width:960px;width:100%;box-sizing:border-box;background:#fff8e1;border:1px solid #f1e0a5;border-radius:8px;padding:7px 10px;font-size:12px;color:#5b4a14;direction:auto;'); nt.setAttribute('dir', 'auto'); nt.textContent = '🎤 ملاحظات المتحدث: ' + s.notes; wrap.appendChild(nt); }
+  return wrap;
+}
+async function previewNode(spec){
+  var root = el('div', 'padding:12px 8px 40px;direction:ltr;'), zoom = 1;
+  function scale(){
+    var avail = Math.max(280, (root.parentNode ? root.parentNode.clientWidth : window.innerWidth) - 20), k = Math.min(1.4, avail / 960) * zoom;
+    root.querySelectorAll('.ydp-outer').forEach(function(o){ o.style.width = (960 * k) + 'px'; o.style.height = (540 * k) + 'px'; o.firstChild.style.transform = 'scale(' + k + ')'; });
+  }
+  async function draw(){
+    var rec = makeRecorder(); await build(spec, rec);
+    var d = normalize(spec), pk = pickTheme(d);
+    root.innerHTML = '';
+    root.appendChild(el('div', 'text-align:center;font-size:12.5px;color:#374151;margin-bottom:12px;direction:rtl;', '🎨 السمة: ' + pk.t.label + ' · ' + rec.slides.length + ' شريحة. هاد المعاينة كتحاكي الملف النهائي بنفس المواضع (الخطوط ممكن تبان مختلفة شوية فـPowerPoint).'));
+    var stack = el('div', 'display:flex;flex-direction:column;align-items:center;gap:18px;');
+    rec.slides.forEach(function(s, i){ stack.appendChild(pvSlide(rec, s, i)); });
+    root.appendChild(stack); scale();
+  }
+  root.__setZoom = function(z){ zoom = z; scale(); };
+  root.__refresh = draw;
+  await draw();
+  return root;
+}
+function openPreview(spec){
+  if(typeof G.openFilePreview !== 'function') return download(spec);
+  var node = null, d0 = normalize(spec);
+  G.openFilePreview({
+    title: d0.title, first: 'pptx',
+    onEdit: function(){ try{ if(typeof G._prefillChat === 'function') G._prefillChat('عليوة، عدّل العرض التقديمي: '); }catch(e){} },
+    actions: [{label: '🎨 جرّب سمة أخرى', fn: async function(){
+      var keys = Object.keys(THEMES), cur = pickTheme(normalize(spec)).key;
+      spec.theme = keys[(keys.indexOf(cur) + 1) % keys.length];
+      if(node) await node.__refresh();
+    }}],
+    variants: [{key: 'pptx', label: 'PowerPoint',
+      filename: function(){ return fileName(normalize(spec)); },
+      render: async function(){ node = await previewNode(spec); return node; },
+      blob: async function(){ return await build(spec); }}]
+  });
 }
 
 function fileName(d){ return (String(d.title).replace(/[\\\/:*?"<>|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'عرض-تقديمي') + '.pptx'; }
@@ -16836,7 +17007,9 @@ function card(raw){
   tsel.addEventListener('change', function(ev){ ev.stopPropagation(); spec.theme = tsel.value; });
   tsel.addEventListener('click', function(ev){ ev.stopPropagation(); });
   wrap.appendChild(tsel);
-  var btn = el('button', 'width:100%;padding:11px;border:0;border-radius:12px;background:#0F3D5C;color:#fff;font:inherit;font-size:14px;font-weight:700;cursor:pointer;', '📥 تحميل PowerPoint (.pptx)');
+  var pbtn = el('button', 'width:100%;padding:11px;border:0;border-radius:12px;background:#0F3D5C;color:#fff;font:inherit;font-size:14px;font-weight:700;cursor:pointer;margin-bottom:6px;', '👁 معاينة العرض قبل التحميل');
+  pbtn.type = 'button'; pbtn.addEventListener('click', function(ev){ ev.stopPropagation(); openPreview(spec); }); wrap.appendChild(pbtn);
+  var btn = el('button', 'width:100%;padding:9px;border:1px solid #0F3D5C;border-radius:12px;background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer;', '📥 تحميل مباشر (بلا معاينة)');
   btn.type = 'button';
   btn.addEventListener('click', async function(ev){
     ev.stopPropagation(); if(btn.disabled) return; btn.disabled = true; var o = btn.textContent; btn.textContent = '⏳ كنجهّز العرض...';
@@ -16863,7 +17036,7 @@ try{
   }
 }catch(e){ console.error('ydeck hook', e); }
 
-G.YDECK = {normalize: normalize, build: build, download: download, card: card, parseSpec: parseSpec, fileName: fileName};
+G.YDECK = {preview: openPreview, previewNode: previewNode, makeRecorder: makeRecorder, normalize: normalize, build: build, download: download, card: card, parseSpec: parseSpec, fileName: fileName};
 })();
 
 </script>
@@ -18009,6 +18182,77 @@ try{
 }catch(e){ console.error('ذاكرة المشروع: تعذر ربط السياق', e); }
 G.YBRAIN = {save: save, text: brainText, find: findProject, sumMetre: sumMetre, sumGantt: sumGantt};
 })();
+</script>
+
+<script>
+/* ===================================================================
+   معاينة قبل التحميل لكل ملف كيخرجو يونس وعليوة: PDF (فواتير، كشف حساب، fiche de paie)،
+   CSV، تقويم .ics، وWord للتقارير. (PowerPoint عندو معاينة خاصة فوحدة العروض)
+   كلشي كيمر على نفس نافذة المعاينة (زوم + تحميل + تعديل مع عليوة).
+   =================================================================== */
+function previewPdfDoc(doc, filename, title){
+  openFilePreview({title: title || filename, first: 'pdf', noEdit: true, variants: [{key: 'pdf', label: 'PDF', filename: filename,
+    render: async function(){ var w = document.createElement('div'); await renderPdfPreview(w, doc); return w; },
+    blob: async function(){ return doc.output('blob'); }}]});
+}
+function parseCsvText(t){
+  t = String(t || '').replace(/^\uFEFF/, '');
+  var first = t.split(/\r?\n/)[0] || '', sep = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',';
+  var rows = [], row = [], cur = '', q = false, i, c;
+  for(i = 0; i < t.length; i++){
+    c = t[i];
+    if(q){ if(c === '"'){ if(t[i + 1] === '"'){ cur += '"'; i++; } else q = false; } else cur += c; }
+    else if(c === '"') q = true;
+    else if(c === sep){ row.push(cur); cur = ''; }
+    else if(c === '\n'){ row.push(cur.replace(/\r$/, '')); rows.push(row); row = []; cur = ''; }
+    else cur += c;
+  }
+  if(cur !== '' || row.length){ row.push(cur.replace(/\r$/, '')); rows.push(row); }
+  return rows;
+}
+function openCsvPreview(title, filename, blob){
+  openFilePreview({title: title, first: 'csv', noEdit: true,
+    actions: [{label: '📤 مشاركة / حفظ فالهاتف', fn: function(){ return shareImageBlob(blob, filename); }}],
+    variants: [{key: 'csv', label: 'CSV', filename: filename,
+      render: async function(){
+        var txt = await blob.text(), rows = parseCsvText(txt), MAX = 400;
+        var w = document.createElement('div'); w.style.cssText = 'padding:10px;direction:rtl;';
+        var info = document.createElement('div'); info.style.cssText = 'font-size:12.5px;color:#374151;margin-bottom:8px;';
+        info.textContent = rows.length + ' سطر' + (rows.length > MAX ? ' (كنبيّن أول ' + MAX + ' فقط، الملف كامل فالتحميل)' : ''); w.appendChild(info);
+        var box = document.createElement('div'); box.style.cssText = 'overflow:auto;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.2);';
+        var t = document.createElement('table'); t.style.cssText = 'border-collapse:collapse;font-size:12px;min-width:100%;';
+        rows.slice(0, MAX).forEach(function(r, ri){
+          var tr = document.createElement('tr');
+          r.forEach(function(c){ var td = document.createElement(ri === 0 ? 'th' : 'td'); td.textContent = c; td.setAttribute('dir', 'auto'); td.style.cssText = 'border:1px solid #d9dee4;padding:5px 8px;white-space:nowrap;' + (ri === 0 ? 'background:#0F3D5C;color:#fff;position:sticky;top:0;' : (ri % 2 ? 'background:#f4f6f8;' : '')); tr.appendChild(td); });
+          t.appendChild(tr);
+        });
+        box.appendChild(t); w.appendChild(box); return w;
+      },
+      blob: async function(){ return blob; }}]});
+}
+function openIcsPreview(icsText, filename, blob){
+  openFilePreview({title: 'تقويم الهاتف — ' + filename, first: 'ics', noEdit: true, variants: [{key: 'ics', label: 'تقويم (.ics)', filename: filename,
+    render: async function(){
+      var lines = String(icsText).replace(/\r?\n[ \t]/g, '').split(/\r?\n/), ev = [], cur = null;
+      lines.forEach(function(l){
+        if(l === 'BEGIN:VEVENT') cur = {}; else if(l === 'END:VEVENT'){ if(cur) ev.push(cur); cur = null; }
+        else if(cur){ var k = l.split(/[;:]/)[0], v = l.slice(l.indexOf(':') + 1); if(k === 'SUMMARY' || k === 'DTSTART' || k === 'DTEND' || k === 'LOCATION' || k === 'DESCRIPTION') cur[k] = v.replace(/\\n/g, ' ').replace(/\\,/g, ',').replace(/\\;/g, ';'); }
+      });
+      var fd = function(v){ var m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2}))?/.exec(v || ''); return m ? m[1] + '-' + m[2] + '-' + m[3] + (m[4] ? '  ' + m[4] + ':' + m[5] : '') : (v || ''); };
+      var w = document.createElement('div'); w.style.cssText = 'padding:12px;direction:rtl;max-width:720px;margin:0 auto;';
+      var info = document.createElement('div'); info.style.cssText = 'font-size:12.5px;color:#374151;margin-bottom:8px;'; info.textContent = ev.length + ' موعد غادي يتزاد لتقويم الهاتف'; w.appendChild(info);
+      ev.forEach(function(e){
+        var c = document.createElement('div'); c.style.cssText = 'background:#fff;border-radius:10px;padding:10px 12px;margin-bottom:8px;box-shadow:0 1px 4px rgba(0,0,0,.15);';
+        var h = document.createElement('div'); h.style.cssText = 'font-weight:700;font-size:14px;'; h.setAttribute('dir', 'auto'); h.textContent = e.SUMMARY || '—'; c.appendChild(h);
+        var d = document.createElement('div'); d.style.cssText = 'font-size:12.5px;color:#0F3D5C;margin-top:3px;direction:ltr;text-align:right;'; d.textContent = '📅 ' + fd(e.DTSTART) + (e.DTEND ? '  →  ' + fd(e.DTEND) : ''); c.appendChild(d);
+        if(e.LOCATION){ var l = document.createElement('div'); l.style.cssText = 'font-size:12px;color:#555;margin-top:2px;'; l.setAttribute('dir', 'auto'); l.textContent = '📍 ' + e.LOCATION; c.appendChild(l); }
+        if(e.DESCRIPTION){ var s = document.createElement('div'); s.style.cssText = 'font-size:12px;color:#555;margin-top:2px;'; s.setAttribute('dir', 'auto'); s.textContent = e.DESCRIPTION.slice(0, 300); c.appendChild(s); }
+        w.appendChild(c);
+      });
+      return w;
+    },
+    blob: async function(){ return blob; }}]});
+}
 </script>
 
 </body>
