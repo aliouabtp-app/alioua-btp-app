@@ -4370,7 +4370,7 @@ const SYSTEM_PROMPT = `أنت "يونس"، المساعد الشخصي والم�
 \`\`\`report
 {"title":"...","columns":["..."],"rows":[["..."]],"summary":"...","formats":["excel","pdf"]}
 \`\`\`
-- **عرض تقديمي PowerPoint (.pptx)** (كلما طلب المدير "عرض تقديمي" ولا "PowerPoint" ولا "présentation" ولا شرائح لاجتماع): جاوب بجملة قصيرة ثم كتلة وحدة فقط، والتطبيق كيحولها لملف PPTX احترافي (شعار الشركة، ألوان، رسوم أصلية) كيتحمل بزر. ما تقولش بلي ما تقدرش. القواعد: من 8 إلى 14 شريحة، شريحة = فكرة وحدة، من 3 إلى 5 نقط قصيرة (أقل من 14 كلمة للنقطة)، نص العرض بالعربية الفصحى المبسطة (ماشي الدارجة) إلا طلب لغة أخرى مع "lang":"ar" أو "fr" أو "en". ابدا بجدول الأعمال وسالي بالقرارات والخطوات الجاية. استعمل الأرقام الحقيقية ديال الشركة من البيانات المتوفرة وما تخترعش أرقام (إلا ناقص رقم سول المدير). أنواع الشرائح (type): section {title,subtitle}، bullets {title,bullets:[...]}، two_columns {title,left:{heading,bullets},right:{heading,bullets}}، table {title,columns:[...],rows:[[...]]} (8 صفوف كحد أقصى)، chart {title,chart:"bar|line|pie|doughnut",labels:[...],series:[{name,values:[...]}],unit:"DH"}، kpis {title,items:[{label,value,note}]} (3 إلى 4)، timeline {title,steps:[{label,date,text}]} (3 إلى 6). زيد "notes" (ملاحظات المتحدث) فكل شريحة. شريحة العنوان والختام كيتصاوبو أوتوماتيكيا من "title" و"subtitle". الصيغة: \`\`\`pptx\n{"title":"...","subtitle":"...","lang":"ar","slides":[{"type":"bullets","title":"...","bullets":["..."],"notes":"..."}]}\n\`\`\`
+- **عرض تقديمي PowerPoint (.pptx)** (كلما طلب المدير "عرض تقديمي" ولا "PowerPoint" ولا "présentation" ولا شرائح لاجتماع): جاوب بجملة قصيرة ثم كتلة وحدة فقط، والتطبيق كيحولها لملف PPTX احترافي (شعار الشركة، ألوان، رسوم أصلية) كيتحمل بزر. ما تقولش بلي ما تقدرش. القواعد: من 8 إلى 14 شريحة، شريحة = فكرة وحدة، من 3 إلى 5 نقط قصيرة (أقل من 14 كلمة للنقطة)، نص العرض بالعربية الفصحى المبسطة (ماشي الدارجة) إلا طلب لغة أخرى مع "lang":"ar" أو "fr" أو "en". ابدا بجدول الأعمال وسالي بالقرارات والخطوات الجاية. استعمل الأرقام الحقيقية ديال الشركة من البيانات المتوفرة وما تخترعش أرقام (إلا ناقص رقم سول المدير). أنواع الشرائح (type): section {title,subtitle}، bullets {title,bullets:[...]}، two_columns {title,left:{heading,bullets},right:{heading,bullets}}، table {title,columns:[...],rows:[[...]]} (8 صفوف كحد أقصى)، chart {title,chart:"bar|line|pie|doughnut",labels:[...],series:[{name,values:[...]}],unit:"DH"}، kpis {title,items:[{label,value,note}]} (3 إلى 4)، timeline {title,steps:[{label,date,text}]} (3 إلى 6). big_number {title,value,label,text} (رقم واحد كبير يستاهل التركيز، مثلا نسبة الإنجاز)، quote {text,author} (جملة قوية وحدة)، agenda {title,items:[...]} (جدول الأعمال، من 3 إلى 7 بنود)، image {title,src,caption} (غير إلا توفرت صورة data:image). السمة (اختيارية) "theme": واحدة من alioua أو graphite أو foret أو bordeaux أو ardoise أو terre أو ocean أو sable أو olive أو nuit. خليها فارغة والتطبيق كيختار الأنسب للموضوع (والمدير كيبدلها بقائمة فالبطاقة قبل التحميل). باش ما يبانش العرض كأنه من الذكاء الاصطناعي: نوّع أنواع الشرائح (ما تعاودش نفس النوع أكثر من مرتين متتاليتين)، جمل قصيرة وملموسة بأرقام حقيقية، بلا إيموجي، بلا عبارات إنشائية فارغة، وخلي العنوان يقول النتيجة ماشي غير الموضوع (مثلا «الأجل ضايع بـ 12 يوم» بدل «الأجل»). إلا كان المشروع عندو ذاكرة محفوظة (متري، جدول زمني، عقد) استعمل أرقامها كما هي. زيد "notes" (ملاحظات المتحدث) فكل شريحة. شريحة العنوان والختام كيتصاوبو أوتوماتيكيا من "title" و"subtitle". الصيغة: \`\`\`pptx\n{"title":"...","subtitle":"...","lang":"ar","slides":[{"type":"bullets","title":"...","bullets":["..."],"notes":"..."}]}\n\`\`\`
 - **عرض سعر (DEVIS)** (كلما طلب عرض سعر/devis لزبون: إلا ما حدّدش الزبون سولو "لأي زبون؟" وذكّرو بأسماء العملاء المسجلين، وسولو على العنوان (Adresse) وعنوان الأشغال والبنود إلا كانو ناقصين. ما تخترعش الأثمنة ولا الكميات. الرقم التسلسلي (Dev NN/YY) والتاريخ والشعار والصيغة كيتحسبو أوتوماتيكيًا من حاسبة عرض السعر ديال قسم التسويق، فما تكتبهمش. كتب البنود بالفرنسية فـ d (Désignation) والوحدة فـ u: ENS أو M2 أو M3 أو ML أو U أو KG. الألوان (اختيارية، غير إلا طلبها المستخدم): زيد فالبند حقل bg باللون (hex مثل #fde68a، أو اسم لون بالفرنسية: rouge، orange، jaune، vert، cyan، bleu، bleu marine، violet، rose، gris، marron، noir، blanc). باش تدير عنوان LOT زيد lot:true فالبند بلا u ولا q ولا p، و d هو عنوان الـ LOT (مثال: LOT 1 : GROS ŒUVRE). ما تخترعش ألوان ماطلبهاش المستخدم. إلا كان عندك الزبون والبنود والأثمنة عمّر الكتلة، وزيد جملة وحدة غير باش تقول إن المعاينة قبل التحميل):
 \`\`\`devis
 {"clientName":"...","clientAddr":"...","title":"TRAVAUX DE ...","items":[{"d":"...","u":"ENS","q":1,"p":0}],"tvaRate":20,"date":"YYYY-MM-DD"}
@@ -16372,17 +16372,52 @@ const SITE_AGENT = (function(){
 (function(){
 'use strict';
 var G = window;
-var PAL = {navy:'0F3D5C', deep:'0A2A42', red:'9B1C2E', light:'F4F6F8', ink:'1F2933', grey:'6B7280', line:'D9DEE4', white:'FFFFFF'};
-var COLORS = ['0F3D5C', '9B1C2E', '2F7FB5', 'C98A1B', '2E8B6A', '6B7280', '7A4EAB', 'D4572A'];
-var FONT = 'Arial';
+var THEMES = {
+  alioua:   {label: 'ALIOUA — أزرق وأحمر الشركة', cover: 'band',  title: 'bar',       foot: 'bar',
+             c: {primary: '0F3D5C', deep: '0A2A42', accent: '9B1C2E', light: 'F4F6F8', ink: '1F2933', grey: '6B7280', line: 'D9DEE4'}, fonts: {ar: ['Arial', 'Arial'],   lat: ['Georgia', 'Calibri']}},
+  graphite: {label: 'جرافيت وبرتقالي (أوراش)',     cover: 'split', title: 'kicker',    foot: 'line',
+             c: {primary: '1F2933', deep: '141B22', accent: 'D9531E', light: 'F3F4F5', ink: '1F2933', grey: '66707A', line: 'D5D9DD'}, fonts: {ar: ['Tahoma', 'Tahoma'], lat: ['Calibri', 'Calibri']}},
+  foret:    {label: 'أخضر غابة وذهبي',             cover: 'frame', title: 'underline', foot: 'side',
+             c: {primary: '1F4D3A', deep: '143528', accent: 'B9852B', light: 'F3F5EE', ink: '22302A', grey: '66726B', line: 'D6DDD3'}, fonts: {ar: ['Arial', 'Arial'],   lat: ['Cambria', 'Calibri']}},
+  bordeaux: {label: 'بوردو ورملي',                 cover: 'light', title: 'bar',       foot: 'line',
+             c: {primary: '5A1E2D', deep: '3E1420', accent: 'B8893E', light: 'F7F1EB', ink: '2B1F22', grey: '7A6B6E', line: 'E0D3CC'}, fonts: {ar: ['Tahoma', 'Arial'],  lat: ['Georgia', 'Calibri']}},
+  ardoise:  {label: 'أزرق أردوازي وفيروزي',        cover: 'band',  title: 'underline', foot: 'bar',
+             c: {primary: '23395B', deep: '16243D', accent: '1B8A8F', light: 'F1F5F8', ink: '1D2B3A', grey: '62707F', line: 'D3DCE4'}, fonts: {ar: ['Arial', 'Arial'],   lat: ['Calibri', 'Calibri']}},
+  terre:    {label: 'ترابي وطوبي',                 cover: 'split', title: 'underline', foot: 'side',
+             c: {primary: '5B3A29', deep: '3F2619', accent: 'B5472F', light: 'F7F0E8', ink: '2E2420', grey: '7C6C62', line: 'E3D7CB'}, fonts: {ar: ['Tahoma', 'Tahoma'], lat: ['Georgia', 'Calibri']}},
+  ocean:    {label: 'أزرق محيطي',                  cover: 'light', title: 'kicker',    foot: 'line',
+             c: {primary: '0B3C5D', deep: '072B43', accent: '2E86AB', light: 'EEF5FA', ink: '16293A', grey: '5F7385', line: 'D2E0EA'}, fonts: {ar: ['Arial', 'Arial'],   lat: ['Calibri', 'Calibri']}},
+  sable:    {label: 'رملي وأسود',                  cover: 'frame', title: 'kicker',    foot: 'bar',
+             c: {primary: '262626', deep: '171717', accent: 'C79A2E', light: 'F7F3EA', ink: '262626', grey: '756F66', line: 'E2DCCD'}, fonts: {ar: ['Tahoma', 'Arial'],  lat: ['Georgia', 'Calibri']}},
+  olive:    {label: 'زيتوني ونحاسي',               cover: 'band',  title: 'bar',       foot: 'side',
+             c: {primary: '3E4A2F', deep: '2A3320', accent: 'B3652E', light: 'F4F4EC', ink: '263020', grey: '6C7262', line: 'DADDCB'}, fonts: {ar: ['Arial', 'Tahoma'],  lat: ['Cambria', 'Calibri']}},
+  nuit:     {label: 'ليلي ومرجاني',                cover: 'split', title: 'kicker',    foot: 'bar',
+             c: {primary: '2C2A4A', deep: '1D1B33', accent: 'D9604C', light: 'F4F3F8', ink: '25233B', grey: '6E6C84', line: 'DAD8E6'}, fonts: {ar: ['Tahoma', 'Tahoma'], lat: ['Calibri', 'Calibri']}}
+};
+var PAL = THEMES.alioua.c;
+function mix(a, b, t){ var o = '', i, x, y, v; for(i = 0; i < 3; i++){ x = parseInt(a.substr(i * 2, 2), 16); y = parseInt(b.substr(i * 2, 2), 16); v = Math.round(x * (1 - t) + y * t); o += ('0' + v.toString(16)).slice(-2); } return o.toUpperCase(); }
+function hashStr(s){ var h = 7; s = String(s || ''); for(var i = 0; i < s.length; i++){ h = (h * 31 + s.charCodeAt(i)) >>> 0; } return h; }
+function chartColors(c){ return [c.primary, c.accent, mix(c.primary, 'FFFFFF', 0.4), mix(c.accent, 'FFFFFF', 0.4), '6B7280', mix(c.primary, c.accent, 0.5), '2E8B6A', 'C98A1B']; }
+function pickTheme(d){
+  var k = String(d.theme || '').toLowerCase().replace(/[^a-z]/g, '');
+  if(THEMES[k]) return {key: k, t: THEMES[k]};
+  var s = (String(d.title || '') + ' ' + String(d.subtitle || '')).toLowerCase(), pool = null;
+  if(/مال|محاسب|compta|financ|budget|ميزاني|سيول|trésor|tresor/.test(s)) pool = ['ardoise', 'ocean', 'alioua'];
+  else if(/عقد|contrat|صفقة|marché|march|قانون|دفتر/.test(s)) pool = ['bordeaux', 'sable', 'terre'];
+  else if(/ورش|chantier|planning|جدول|مشروع|projet|تقدم|avancement/.test(s)) pool = ['graphite', 'olive', 'terre', 'alioua'];
+  else if(/تكوين|دورة|formation|درس|محاضرة|تدريب/.test(s)) pool = ['foret', 'nuit', 'ocean'];
+  var keys = pool || Object.keys(THEMES), key = keys[hashStr(d.title) % keys.length];
+  return {key: key, t: THEMES[key]};
+}
+
 var TXT = {
   ar: {thanks: 'شكرًا لكم', cont: '(تابع)', unit: 'الوحدة: ', lang: 'ar-SA'},
   fr: {thanks: 'Merci', cont: '(suite)', unit: 'Unité : ', lang: 'fr-FR'},
   en: {thanks: 'Thank you', cont: '(cont.)', unit: 'Unit: ', lang: 'en-US'}
 };
-var ICON = {bullets: '•', two_columns: '▥', table: '▦', chart: '📈', kpis: '🔢', timeline: '🕒', section: '§', closing: '✔'};
+var ICON = {bullets: '•', two_columns: '▥', table: '▦', chart: '📈', kpis: '🔢', timeline: '🕒', section: '§', closing: '✔', big_number: '#', quote: '❝', agenda: '☰', image: '🖼'};
 
-function clip(s, n){ s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+function clip(s, n){ s = String(s == null ? '' : s).replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B50}\u{FE0F}]/gu, '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 function hasAr(s){ return /[\u0600-\u06FF]/.test(String(s || '')); }
 function num(v){ if(typeof v === 'number') return isFinite(v) ? v : 0; var n = parseFloat(String(v == null ? '' : v).replace(/[\s\u00a0,]/g, '').replace(/[^\d.\-]/g, '')); return isFinite(n) ? n : 0; }
 function chunk(a, n){ var o = []; for(var i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; }
@@ -16393,7 +16428,7 @@ function normalize(spec){
   var title = clip(spec.title || 'عرض تقديمي', 120);
   var lang = ['ar', 'fr', 'en'].indexOf(spec.lang) >= 0 ? spec.lang : (hasAr(title) ? 'ar' : 'fr');
   var T = TXT[lang];
-  var d = {title: title, subtitle: clip(spec.subtitle || '', 170), lang: lang, rtl: lang === 'ar', slides: [], date: clip(spec.date || '', 40), notes: ''};
+  var d = {title: title, subtitle: clip(spec.subtitle || '', 170), lang: lang, rtl: lang === 'ar', slides: [], date: clip(spec.date || '', 40), notes: '', theme: String(spec.theme || '')};
   var src = Array.isArray(spec.slides) ? spec.slides : [];
   src.slice(0, 40).forEach(function(s){
     if(!s || typeof s !== 'object') return;
@@ -16431,6 +16466,26 @@ function normalize(spec){
       });
       if(!labels.length || !series.length) return;
       d.slides.push({type: 'chart', title: t, chart: ct, labels: labels, series: series, unit: clip(s.unit || '', 20), notes: notes});
+    }
+    else if(type === 'big_number'){
+      var bv = clip(s.value, 16), bl2 = clip(s.label || s.title, 70);
+      if(!bv) return;
+      d.slides.push({type: 'big_number', title: t, value: bv, label: bl2, text: clip(s.text || s.note, 200), notes: notes});
+    }
+    else if(type === 'quote' || type === 'highlight'){
+      var qt = clip(s.text || s.quote, 260);
+      if(!qt) return;
+      d.slides.push({type: 'quote', title: t, text: qt, author: clip(s.author || s.source, 80), notes: notes});
+    }
+    else if(type === 'agenda'){
+      var ag = list(s.items || s.bullets, 8, 80);
+      if(!ag.length) return;
+      d.slides.push({type: 'agenda', title: t || (d.lang === 'ar' ? 'جدول الأعمال' : (d.lang === 'fr' ? 'Ordre du jour' : 'Agenda')), items: ag, notes: notes});
+    }
+    else if(type === 'image'){
+      var im = String(s.src || s.image || '');
+      if(!/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(im)) return;
+      d.slides.push({type: 'image', title: t, src: im, caption: clip(s.caption || '', 160), notes: notes});
     }
     else if(type === 'kpis'){
       var items = (Array.isArray(s.items) ? s.items : []).slice(0, 4).map(function(x){ x = x || {}; return {label: clip(x.label, 44), value: clip(x.value, 18), note: clip(x.note || x.text, 64)}; }).filter(function(x){ return x.label || x.value; });
@@ -16471,6 +16526,8 @@ function imgSize(url){ return new Promise(function(res){ var im = new Image(); i
 async function build(spec){
   await loadLib();
   var d = normalize(spec), rtl = d.rtl, T = TXT[d.lang], LANG = T.lang;
+  var pk = pickTheme(d), TH = pk.t, C = TH.c, CH = chartColors(C);
+  var fp = TH.fonts[rtl ? 'ar' : 'lat'], FH = fp[0], FB = fp[1];
   var ci = {}; try{ ci = (typeof G.loadCompanyInfo === 'function') ? G.loadCompanyInfo() : {}; }catch(e){}
   var company = clip(ci.name || 'ALIOUA BTP', 60);
   var logoUrl = ci.logoDataUrl || ''; if(!logoUrl){ var li = document.querySelector('.lock-logo img'); logoUrl = li ? li.src : ''; }
@@ -16481,31 +16538,53 @@ async function build(spec){
   var pptx = new G.PptxGenJS();
   pptx.layout = 'LAYOUT_16x9';
   pptx.title = d.title; pptx.subject = d.subtitle; pptx.author = company; pptx.company = company.replace(/&/g, '&amp;');
-  pptx.theme = {headFontFace: FONT, bodyFontFace: FONT};
+  pptx.theme = {headFontFace: FH, bodyFontFace: FB};
   if(rtl) pptx.rtlMode = true;
   var al = rtl ? 'right' : 'left';
-  var base = function(o){ o = o || {}; o.fontFace = FONT; o.rtlMode = rtl; o.lang = LANG; o.isTextBox = true; return o; };
+  var mx = function(x, w){ return rtl ? Math.round((10 - x - w) * 1000) / 1000 : x; };
+  var base = function(o){ o = o || {}; if(!o.fontFace) o.fontFace = FB; o.rtlMode = rtl; o.lang = LANG; o.isTextBox = true; return o; };
+  var head = function(o){ o = o || {}; o.fontFace = FH; return base(o); };
+  var rect = function(s, x, y, w, h, fill){ s.addShape('rect', {x: mx(x, w), y: y, w: w, h: h, fill: {color: fill}, line: {color: fill, width: 0}}); };
+  var rrect = function(s, x, y, w, h, fill, ln, r){ s.addShape('roundRect', {x: mx(x, w), y: y, w: w, h: h, rectRadius: r || 0.08, fill: {color: fill}, line: {color: ln || fill, width: 0.75}}); };
+  var soft = mix(C.primary, 'FFFFFF', 0.72);
 
-  /* تخطيطات (layouts): الفوتر والشعار ورقم الشريحة فالتخطيط ماشي فالشريحة */
-  var footObjs = [
-    {rect: {x: 0, y: 0, w: 10, h: 0.12, fill: {color: PAL.navy}, line: {color: PAL.navy, width: 0}}},
-    {rect: {x: 0, y: 5.25, w: 10, h: 0.375, fill: {color: PAL.light}, line: {color: PAL.light, width: 0}}},
-    {text: {text: company, options: base({x: rtl ? 6.0 : 0.5, y: 5.3, w: 3.5, h: 0.28, fontSize: 9, color: PAL.grey, align: rtl ? 'right' : 'left', valign: 'middle', margin: 0})}}
-  ];
-  if(logo){ var lb = logoBox(1.5, 0.5); footObjs.push({image: {data: logo.data, x: rtl ? 0.45 : 10 - 0.45 - lb.w, y: 0.32, w: lb.w, h: lb.h}}); }
-  pptx.defineSlideMaster({title: 'Y_CONTENT', background: {color: PAL.white}, objects: footObjs,
-    slideNumber: {x: rtl ? 0.5 : 9.0, y: 5.3, w: 0.5, h: 0.28, fontFace: FONT, fontSize: 9, color: PAL.grey, align: rtl ? 'left' : 'right'}});
-  pptx.defineSlideMaster({title: 'Y_DARK', background: {color: PAL.navy}, objects: [
-    {rect: {x: rtl ? 9.55 : 0, y: 0, w: 0.45, h: 5.625, fill: {color: PAL.red}, line: {color: PAL.red, width: 0}}}
-  ]});
+  /* التخطيطات (layouts): الفوتر والشعار ورقم الشريحة */
+  var fo = [];
+  if(TH.foot === 'bar'){
+    fo.push({rect: {x: 0, y: 0, w: 10, h: 0.12, fill: {color: C.primary}, line: {color: C.primary, width: 0}}});
+    fo.push({rect: {x: 0, y: 5.25, w: 10, h: 0.375, fill: {color: C.light}, line: {color: C.light, width: 0}}});
+  } else if(TH.foot === 'line'){
+    fo.push({rect: {x: mx(0.5, 9), y: 5.2, w: 9, h: 0.01, fill: {color: C.line}, line: {color: C.line, width: 0}}});
+    fo.push({rect: {x: mx(0.5, 0.6), y: 5.17, w: 0.6, h: 0.06, fill: {color: C.accent}, line: {color: C.accent, width: 0}}});
+  } else {
+    fo.push({rect: {x: mx(0, 0.14), y: 0, w: 0.14, h: 5.625, fill: {color: C.accent}, line: {color: C.accent, width: 0}}});
+    fo.push({rect: {x: mx(0.5, 9), y: 5.2, w: 9, h: 0.01, fill: {color: C.line}, line: {color: C.line, width: 0}}});
+  }
+  fo.push({text: {text: company, options: base({x: rtl ? 6.0 : 0.5, y: 5.3, w: 3.5, h: 0.28, fontSize: 9, color: C.grey, align: al, valign: 'middle', margin: 0})}});
+  if(logo){ var lb = logoBox(1.5, 0.5); fo.push({image: {data: logo.data, x: rtl ? 0.45 : 10 - 0.45 - lb.w, y: 0.32, w: lb.w, h: lb.h}}); }
+  pptx.defineSlideMaster({title: 'Y_CONTENT', background: {color: 'FFFFFF'}, objects: fo,
+    slideNumber: {x: rtl ? 0.5 : 9.0, y: 5.3, w: 0.5, h: 0.28, fontFace: FB, fontSize: 9, color: C.grey, align: rtl ? 'left' : 'right'}});
+  pptx.defineSlideMaster({title: 'Y_DARK',  background: {color: C.primary}, objects: []});
+  pptx.defineSlideMaster({title: 'Y_LIGHT', background: {color: C.light},   objects: []});
+  pptx.defineSlideMaster({title: 'Y_PLAIN', background: {color: 'FFFFFF'},  objects: []});
 
-  var addTitle = function(slide, text){
-    var fs = text.length > 70 ? 20 : (text.length > 48 ? 24 : 28);
-    slide.addText(text, base({x: rtl ? 2.3 : 0.5, y: 0.3, w: 7.2, h: 0.8, fontSize: fs, bold: true, color: PAL.navy, align: al, valign: 'middle', margin: 0}));
-    slide.addShape('rect', {x: rtl ? 9.58 : 0.35, y: 0.42, w: 0.07, h: 0.56, fill: {color: PAL.red}, line: {color: PAL.red, width: 0}});
-    slide.addShape('line', {x: 0.5, y: 1.18, w: 9.0, h: 0, line: {color: PAL.line, width: 1}});
+  var curSec = '', secN = 0;
+  var addTitle = function(slide, text, kick){
+    var tx = rtl ? 2.3 : 0.5, tw = 7.2, len = text.length, fs = len > (rtl ? 70 : 60) ? 20 : (len > (rtl ? 48 : 33) ? 24 : 28);
+    if(TH.title === 'kicker'){
+      slide.addText(clip(kick || d.title, 50), head({x: tx, y: 0.22, w: tw, h: 0.28, fontSize: 10.5, bold: true, color: C.accent, align: al, valign: 'middle', margin: 0}));
+      slide.addText(text, head({x: tx, y: 0.5, w: tw, h: 0.7, fontSize: Math.min(fs, 26), bold: true, color: C.primary, align: al, valign: 'middle', margin: 0}));
+      slide.addShape('line', {x: 0.5, y: 1.27, w: 9.0, h: 0, line: {color: C.line, width: 0.75}});
+    } else if(TH.title === 'underline'){
+      slide.addText(text, head({x: tx, y: 0.28, w: tw, h: 0.75, fontSize: fs, bold: true, color: C.primary, align: al, valign: 'middle', margin: 0}));
+      rect(slide, 0.5, 1.1, 0.9, 0.06, C.accent);
+    } else {
+      slide.addText(text, head({x: tx, y: 0.3, w: tw, h: 0.8, fontSize: fs, bold: true, color: C.primary, align: al, valign: 'middle', margin: 0}));
+      slide.addShape('rect', {x: rtl ? 9.58 : 0.35, y: 0.42, w: 0.07, h: 0.56, fill: {color: C.accent}, line: {color: C.accent, width: 0}});
+      slide.addShape('line', {x: 0.5, y: 1.18, w: 9.0, h: 0, line: {color: C.line, width: 1}});
+    }
   };
-  var fitSize = function(items, w, h, sizes){   // أكبر خط كيدخل فالمساحة
+  var fitSize = function(items, w, h, sizes){
     for(var i = 0; i < sizes.length; i++){
       var fs = sizes[i], cpl = Math.max(8, Math.floor(w * 72 / (fs * 0.52))), lines = 0;
       items.forEach(function(t){ lines += Math.max(1, Math.ceil(String(t).length / cpl)); });
@@ -16513,102 +16592,195 @@ async function build(spec){
     }
     return sizes[sizes.length - 1];
   };
-  var bulletRuns = function(items, color){ return items.map(function(t, i){ return {text: t, options: {bullet: {indent: 18}, breakLine: i < items.length - 1, paraSpaceAfter: 9, color: color || PAL.ink}}; }); };
+  var bulletRuns = function(items){ return items.map(function(t, i){ return {text: t, options: {bullet: {indent: 18}, breakLine: i < items.length - 1, paraSpaceAfter: 9, color: C.ink}}; }); };
 
-  /* شريحة العنوان (الأولى) */
-  var cover = pptx.addSlide({masterName: 'Y_DARK'});
-  if(logo){ var cb = logoBox(2.6, 0.9); cover.addShape('roundRect', {x: rtl ? 8.5 - cb.w - 0.3 : 1.0, y: 0.55, w: cb.w + 0.3, h: cb.h + 0.2, rectRadius: 0.08, fill: {color: 'FFFFFF'}, line: {color: 'FFFFFF', width: 0}}); cover.addImage({data: logo.data, x: (rtl ? 8.5 - cb.w - 0.3 : 1.0) + 0.15, y: 0.65, w: cb.w, h: cb.h}); }
-  var tl = d.title.length, tfs2 = tl > 70 ? 28 : (tl > 45 ? 34 : 40);
-  cover.addText(d.title, base({x: rtl ? 0.8 : 1.0, y: 1.75, w: 7.7, h: 1.6, fontSize: tfs2, bold: true, color: PAL.white, align: al, valign: 'middle', margin: 0}));
-  if(d.subtitle) cover.addText(d.subtitle, base({x: rtl ? 0.8 : 1.0, y: 3.45, w: 7.7, h: 0.8, fontSize: 18, color: 'C9D6E2', align: al, valign: 'top', margin: 0}));
+  /* ---------- الغلاف: 4 أشكال حسب السمة ---------- */
+  var cv = TH.cover, tl = d.title.length;
   var dateTxt = d.date || new Date().toLocaleDateString(rtl ? 'ar-MA-u-nu-latn' : (d.lang === 'fr' ? 'fr-FR' : 'en-GB'), {day: 'numeric', month: 'long', year: 'numeric'});
-  cover.addText(dateTxt, base({x: rtl ? 0.8 : 1.0, y: 4.45, w: 7.7, h: 0.35, fontSize: 13, color: 'C9D6E2', align: al, margin: 0}));
-  cover.addText(company, base({x: rtl ? 0.8 : 1.0, y: 4.8, w: 7.7, h: 0.35, fontSize: 13, bold: true, color: PAL.white, align: al, margin: 0}));
+  var plate = function(sl, x, y, maxW, maxH){ if(!logo) return; var b = logoBox(maxW, maxH); rrect(sl, x, y, b.w + 0.3, b.h + 0.2, 'FFFFFF', 'FFFFFF', 0.08); sl.addImage({data: logo.data, x: mx(x + 0.15, b.w), y: y + 0.1, w: b.w, h: b.h}); };
+  var cover;
+  if(cv === 'split'){
+    cover = pptx.addSlide({masterName: 'Y_PLAIN'});
+    rect(cover, 0, 0, 3.6, 5.625, C.primary); rect(cover, 3.6, 0, 0.08, 5.625, C.accent);
+    plate(cover, 0.4, 0.55, 2.6, 0.9);
+    cover.addText(dateTxt, base({x: mx(0.4, 2.8), y: 4.4, w: 2.8, h: 0.3, fontSize: 12, color: soft, align: al, margin: 0}));
+    cover.addText(company, base({x: mx(0.4, 2.8), y: 4.8, w: 2.8, h: 0.35, fontSize: 13, bold: true, color: 'FFFFFF', align: al, margin: 0}));
+    rect(cover, 4.2, 1.1, 0.9, 0.07, C.accent);
+    cover.addText(d.title, head({x: mx(4.2, 5.3), y: 1.3, w: 5.3, h: 2.0, fontSize: tl > 70 ? 24 : (tl > 45 ? 28 : 34), bold: true, color: C.primary, align: al, valign: 'top', margin: 0}));
+    if(d.subtitle) cover.addText(d.subtitle, base({x: mx(4.2, 5.3), y: 3.45, w: 5.3, h: 1.0, fontSize: 16, color: C.grey, align: al, valign: 'top', margin: 0}));
+  } else if(cv === 'frame'){
+    cover = pptx.addSlide({masterName: 'Y_DARK'});
+    cover.addShape('rect', {x: 0.35, y: 0.35, w: 9.3, h: 4.925, line: {color: C.accent, width: 1.25}});
+    plate(cover, 0.9, 0.75, 2.4, 0.8);
+    cover.addText(d.title, head({x: mx(0.9, 8.2), y: 1.75, w: 8.2, h: 1.6, fontSize: tl > 70 ? 28 : (tl > 45 ? 34 : 40), bold: true, color: 'FFFFFF', align: al, valign: 'middle', margin: 0}));
+    if(d.subtitle) cover.addText(d.subtitle, base({x: mx(0.9, 8.2), y: 3.4, w: 8.2, h: 0.8, fontSize: 17, color: soft, align: al, valign: 'top', margin: 0}));
+    cover.addText(dateTxt + '   |   ' + company, base({x: mx(0.9, 8.2), y: 4.5, w: 8.2, h: 0.35, fontSize: 12, color: C.accent, bold: true, align: al, margin: 0}));
+  } else if(cv === 'light'){
+    cover = pptx.addSlide({masterName: 'Y_PLAIN'});
+    rect(cover, 0, 4.45, 10, 1.175, C.primary); rect(cover, 0, 4.45, 10, 0.07, C.accent);
+    if(logo){ var cb = logoBox(2.4, 0.8); cover.addImage({data: logo.data, x: mx(0.9, cb.w), y: 0.5, w: cb.w, h: cb.h}); }
+    rect(cover, 0.9, 1.45, 0.9, 0.07, C.accent);
+    cover.addText(d.title, head({x: mx(0.9, 8.2), y: 1.6, w: 8.2, h: 1.5, fontSize: tl > 70 ? 28 : (tl > 45 ? 34 : 40), bold: true, color: C.primary, align: al, valign: 'top', margin: 0}));
+    if(d.subtitle) cover.addText(d.subtitle, base({x: mx(0.9, 8.2), y: 3.2, w: 8.2, h: 0.9, fontSize: 17, color: C.grey, align: al, valign: 'top', margin: 0}));
+    cover.addText(company, base({x: mx(0.9, 5), y: 4.75, w: 5, h: 0.35, fontSize: 14, bold: true, color: 'FFFFFF', align: al, margin: 0}));
+    cover.addText(dateTxt, base({x: mx(0.9, 5), y: 5.1, w: 5, h: 0.3, fontSize: 11.5, color: soft, align: al, margin: 0}));
+  } else {
+    cover = pptx.addSlide({masterName: 'Y_DARK'});
+    rect(cover, 9.55, 0, 0.45, 5.625, C.accent);
+    plate(cover, 1.0, 0.55, 2.6, 0.9);
+    cover.addText(d.title, head({x: mx(1.0, 7.7), y: 1.75, w: 7.7, h: 1.6, fontSize: tl > 70 ? 28 : (tl > 45 ? 34 : 40), bold: true, color: 'FFFFFF', align: al, valign: 'middle', margin: 0}));
+    if(d.subtitle) cover.addText(d.subtitle, base({x: mx(1.0, 7.7), y: 3.45, w: 7.7, h: 0.8, fontSize: 18, color: soft, align: al, valign: 'top', margin: 0}));
+    cover.addText(dateTxt, base({x: mx(1.0, 7.7), y: 4.45, w: 7.7, h: 0.35, fontSize: 13, color: soft, align: al, margin: 0}));
+    cover.addText(company, base({x: mx(1.0, 7.7), y: 4.8, w: 7.7, h: 0.35, fontSize: 13, bold: true, color: 'FFFFFF', align: al, margin: 0}));
+  }
 
+  var imgSizes = {};
+  for(var ii = 0; ii < d.slides.length; ii++){ if(d.slides[ii].type === 'image'){ imgSizes[ii] = (await imgSize(d.slides[ii].src)) || {w: 4, h: 3}; } }
   d.slides.forEach(function(s, idx){
     var slide;
     if(s.type === 'section'){
-      slide = pptx.addSlide({masterName: 'Y_DARK'});
-      slide.addText(s.title, base({x: rtl ? 0.8 : 1.1, y: 1.7, w: 7.7, h: 1.3, fontSize: 38, bold: true, color: PAL.white, align: al, valign: 'middle', margin: 0}));
-      if(s.sub) slide.addText(s.sub, base({x: rtl ? 0.8 : 1.1, y: 3.1, w: 7.7, h: 0.8, fontSize: 18, color: 'C9D6E2', align: al, valign: 'top', margin: 0}));
+      secN++; curSec = s.title;
+      var dark = secN % 2 === 1, ghost = dark ? mix(C.primary, 'FFFFFF', 0.09) : mix('FFFFFF', C.accent, 0.18);
+      slide = pptx.addSlide({masterName: dark ? 'Y_DARK' : 'Y_LIGHT'});
+      slide.addText(('0' + secN).slice(-2), head({x: mx(4.9, 5.0), y: 0.5, w: 5.0, h: 4.6, fontSize: 200, bold: true, color: ghost, align: rtl ? 'left' : 'right', valign: 'middle', margin: 0}));
+      rect(slide, 1.1, 1.75, 0.9, 0.07, C.accent);
+      slide.addText(s.title, head({x: mx(1.1, 6.2), y: 1.95, w: 6.2, h: 1.3, fontSize: s.title.length > 40 ? 30 : 38, bold: true, color: dark ? 'FFFFFF' : C.primary, align: al, valign: 'middle', margin: 0}));
+      if(s.sub) slide.addText(s.sub, base({x: mx(1.1, 6.2), y: 3.3, w: 6.2, h: 0.9, fontSize: 17, color: dark ? soft : C.grey, align: al, valign: 'top', margin: 0}));
     }
     else if(s.type === 'closing'){
       slide = pptx.addSlide({masterName: 'Y_DARK'});
-      slide.addText(s.title, base({x: rtl ? 0.8 : 1.1, y: 1.6, w: 7.7, h: 1.2, fontSize: 44, bold: true, color: PAL.white, align: al, valign: 'middle', margin: 0}));
-      if(s.text) slide.addText(s.text, base({x: rtl ? 0.8 : 1.1, y: 2.9, w: 7.7, h: 0.8, fontSize: 18, color: 'C9D6E2', align: al, valign: 'top', margin: 0}));
+      rect(slide, 1.1, 1.45, 1.2, 0.07, C.accent);
+      slide.addText(s.title, head({x: mx(1.1, 7.7), y: 1.6, w: 7.7, h: 1.2, fontSize: 44, bold: true, color: 'FFFFFF', align: al, valign: 'middle', margin: 0}));
+      if(s.text) slide.addText(s.text, base({x: mx(1.1, 7.7), y: 2.9, w: 7.7, h: 0.8, fontSize: 18, color: soft, align: al, valign: 'top', margin: 0}));
       var contact = [ci.phone, ci.email].filter(Boolean).join('   |   ');
-      if(contact) slide.addText(contact, base({x: rtl ? 0.8 : 1.1, y: 4.5, w: 7.7, h: 0.4, fontSize: 13, color: 'C9D6E2', align: al, margin: 0}));
+      if(contact) slide.addText(contact, base({x: mx(1.1, 7.7), y: 4.5, w: 7.7, h: 0.4, fontSize: 13, color: soft, align: al, margin: 0}));
     }
     else if(s.type === 'bullets'){
-      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title);
-      var bw = 8.4, fs = fitSize(s.bullets, bw, 3.4, [26, 24, 22, 20, 18, 16, 14]);
-      slide.addText(bulletRuns(s.bullets), base({x: rtl ? 0.9 : 0.7, y: 1.45, w: bw, h: 3.5, fontSize: fs, align: al, valign: 'top', margin: 0}));
+      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title, curSec);
+      var n = s.bullets.length;
+      if(n <= 4 && idx % 2 === 0){
+        var rh = Math.min(0.85, (3.5 - 0.15 * (n - 1)) / n), longest = s.bullets.slice().sort(function(a, b){ return b.length - a.length; })[0];
+        var tf = fitSize([longest], 7.5, rh - 0.12, [20, 18, 16, 15, 14]);
+        s.bullets.forEach(function(b, i){
+          var y = 1.5 + i * (rh + 0.15), col = i % 2 ? C.accent : C.primary;
+          rrect(slide, 0.6, y, 8.8, rh, C.light, C.line, 0.06);
+          slide.addShape('ellipse', {x: mx(0.8, 0.46), y: y + (rh - 0.46) / 2, w: 0.46, h: 0.46, fill: {color: col}, line: {color: col, width: 0}});
+          slide.addText(String(i + 1), base({x: mx(0.8, 0.46), y: y + (rh - 0.46) / 2, w: 0.46, h: 0.46, fontSize: 14, bold: true, color: 'FFFFFF', align: 'center', valign: 'middle', margin: 0}));
+          slide.addText(b, base({x: mx(1.45, 7.7), y: y + 0.04, w: 7.7, h: rh - 0.08, fontSize: tf, color: C.ink, align: al, valign: 'middle', margin: 0}));
+        });
+      } else {
+        var bw = 8.1, fs = fitSize(s.bullets, bw, 3.4, [26, 24, 22, 20, 18, 16, 14]);
+        rect(slide, 0.6, 1.5, 0.06, 3.3, C.accent);
+        slide.addText(bulletRuns(s.bullets), base({x: mx(0.95, bw), y: 1.45, w: bw, h: 3.5, fontSize: fs, align: al, valign: 'top', margin: 0}));
+      }
     }
     else if(s.type === 'two_columns'){
-      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title);
-      var cw = 4.3, xs = rtl ? [5.2, 0.5] : [0.5, 5.2];
+      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title, curSec);
+      var cw = 4.3, xs = [0.6, 5.1];
       [s.left, s.right].forEach(function(c, k){
         var x = xs[k];
-        slide.addShape('roundRect', {x: x, y: 1.45, w: cw, h: 3.5, rectRadius: 0.08, fill: {color: PAL.light}, line: {color: PAL.line, width: 0.75}});
-        if(c.heading) slide.addText(c.heading, base({x: x + 0.2, y: 1.55, w: cw - 0.4, h: 0.5, fontSize: 17, bold: true, color: k === 0 ? PAL.navy : PAL.red, align: al, valign: 'middle', margin: 0}));
-        if(c.bullets.length){ var f2 = fitSize(c.bullets, cw - 0.5, 2.7, [16, 14, 13, 12]); slide.addText(bulletRuns(c.bullets), base({x: x + 0.2, y: 2.15, w: cw - 0.4, h: 2.7, fontSize: f2, align: al, valign: 'top', margin: 0})); }
+        rrect(slide, x, 1.5, cw, 3.45, C.light, C.line, 0.08);
+        rect(slide, x + 0.2, 1.5, cw - 0.4, 0.06, k === 0 ? C.primary : C.accent);
+        if(c.heading) slide.addText(c.heading, head({x: mx(x + 0.2, cw - 0.4), y: 1.62, w: cw - 0.4, h: 0.5, fontSize: 17, bold: true, color: k === 0 ? C.primary : C.accent, align: al, valign: 'middle', margin: 0}));
+        if(c.bullets.length){ var f2 = fitSize(c.bullets, cw - 0.5, 2.6, [16, 14, 13, 12]); slide.addText(bulletRuns(c.bullets), base({x: mx(x + 0.2, cw - 0.4), y: 2.2, w: cw - 0.4, h: 2.65, fontSize: f2, align: al, valign: 'top', margin: 0})); }
       });
     }
     else if(s.type === 'table'){
-      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title);
+      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title, curSec);
       var cols = rtl ? s.columns.slice().reverse() : s.columns, rows = s.rows.map(function(r){ return rtl ? r.slice().reverse() : r; });
       var weights = cols.map(function(c, i){ var m = String(c).length; rows.forEach(function(r){ m = Math.max(m, String(r[i]).length); }); return Math.min(30, Math.max(7, m)); });
       var tot = weights.reduce(function(a, b){ return a + b; }, 0), TW = 8.8;
       var colW = weights.map(function(w){ return Math.round(TW * w / tot * 100) / 100; });
       var tfs = (rows.length <= 5 && cols.length <= 4) ? 14 : (cols.length > 5 ? 10.5 : 12);
       var isNum = function(v){ return /^[\s\-+]*[\d.,\s%DHdh]+$/.test(v) && /\d/.test(v); };
-      var head = cols.map(function(c){ return {text: c, options: {bold: true, color: PAL.white, fill: {color: PAL.navy}, align: 'center', valign: 'middle'}}; });
-      var body = rows.map(function(r, ri){ return r.map(function(v){ return {text: v, options: {color: PAL.ink, fill: {color: ri % 2 ? PAL.light : PAL.white}, align: isNum(v) ? 'center' : al, valign: 'middle'}}; }); });
-      slide.addTable([head].concat(body), {x: 0.6, y: 1.45, w: TW, colW: colW, fontFace: FONT, fontSize: tfs, rtlMode: rtl, lang: LANG, border: {type: 'solid', pt: 0.5, color: PAL.line}, margin: [0.06, 0.1, 0.06, 0.1], rowH: 0.4});
-      if(s.caption) slide.addText(s.caption, base({x: 0.6, y: 4.85, w: 8.8, h: 0.3, fontSize: 10.5, italic: true, color: PAL.grey, align: al, margin: 0}));
+      var hd = cols.map(function(c){ return {text: c, options: {bold: true, color: 'FFFFFF', fill: {color: C.primary}, align: 'center', valign: 'middle'}}; });
+      var body = rows.map(function(r, ri){ return r.map(function(v){ return {text: v, options: {color: C.ink, fill: {color: ri % 2 ? C.light : 'FFFFFF'}, align: isNum(v) ? 'center' : al, valign: 'middle'}}; }); });
+      slide.addTable([hd].concat(body), {x: 0.6, y: 1.5, w: TW, colW: colW, fontFace: FB, fontSize: tfs, rtlMode: rtl, lang: LANG, border: {type: 'solid', pt: 0.5, color: C.line}, margin: [0.06, 0.1, 0.06, 0.1], rowH: 0.4});
+      if(s.caption) slide.addText(s.caption, base({x: 0.6, y: 4.85, w: 8.8, h: 0.3, fontSize: 10.5, italic: true, color: C.grey, align: al, margin: 0}));
     }
     else if(s.type === 'chart'){
-      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title);
+      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title, curSec);
       var pie = s.chart === 'pie' || s.chart === 'doughnut';
       var rv = rtl && !pie, labs = rv ? s.labels.slice().reverse() : s.labels;
       var data = s.series.map(function(x){ return {name: x.name, labels: labs, values: rv ? x.values.slice().reverse() : x.values}; });
-      var co = {x: 0.6, y: 1.35, w: 8.8, h: 3.6, chartColors: pie ? COLORS.slice(0, s.labels.length) : COLORS.slice(0, s.series.length),
-        catAxisLabelFontFace: FONT, valAxisLabelFontFace: FONT, dataLabelFontFace: FONT, legendFontFace: FONT,
-        catAxisLabelFontSize: 11, valAxisLabelFontSize: 10, catAxisLabelColor: PAL.grey, valAxisLabelColor: PAL.grey,
-        valGridLine: {color: 'E5E7EB', size: 0.5}, catGridLine: {style: 'none'}, showLegend: pie || s.series.length > 1, legendPos: pie ? 'r' : 'b', legendFontSize: 12, legendColor: PAL.ink,
-        showValue: !pie, dataLabelFontSize: 11, dataLabelColor: PAL.ink, dataLabelFormatCode: '#,##0', valAxisLabelFormatCode: '#,##0'};
+      var co = {x: 0.6, y: 1.4, w: 8.8, h: 3.55, chartColors: pie ? CH.slice(0, s.labels.length) : CH.slice(0, s.series.length),
+        catAxisLabelFontFace: FB, valAxisLabelFontFace: FB, dataLabelFontFace: FB, legendFontFace: FB,
+        catAxisLabelFontSize: 11, valAxisLabelFontSize: 10, catAxisLabelColor: C.grey, valAxisLabelColor: C.grey,
+        valGridLine: {color: 'E5E7EB', size: 0.5}, catGridLine: {style: 'none'}, showLegend: pie || s.series.length > 1, legendPos: pie ? 'r' : 'b', legendFontSize: 12, legendColor: C.ink,
+        showValue: !pie, dataLabelFontSize: 11, dataLabelColor: C.ink, dataLabelFormatCode: '#,##0', valAxisLabelFormatCode: '#,##0'};
       if(s.chart === 'bar'){ co.barDir = 'col'; co.barGapWidthPct = 60; co.dataLabelPosition = 'outEnd'; }
       if(s.chart === 'line'){ co.lineSize = 3; co.lineDataSymbolSize = 8; co.dataLabelPosition = 't'; }
-      if(pie){ co.showPercent = true; co.showValue = false; co.dataLabelColor = PAL.white; co.dataLabelFontSize = 12; co.dataLabelFormatCode = '0%'; co.dataBorder = {pt: 1, color: 'FFFFFF'}; }
+      if(pie){ co.showPercent = true; co.showValue = false; co.dataLabelColor = 'FFFFFF'; co.dataLabelFontSize = 12; co.dataLabelFormatCode = '0%'; co.dataBorder = {pt: 1, color: 'FFFFFF'}; }
       var ctype = s.chart === 'line' ? pptx.charts.LINE : s.chart === 'pie' ? pptx.charts.PIE : s.chart === 'doughnut' ? pptx.charts.DOUGHNUT : pptx.charts.BAR;
       slide.addChart(ctype, data, co);
-      if(s.unit) slide.addText(T.unit + s.unit, base({x: 0.6, y: 4.95, w: 8.8, h: 0.25, fontSize: 10, color: PAL.grey, align: al, margin: 0}));
+      if(s.unit) slide.addText(T.unit + s.unit, base({x: 0.6, y: 4.95, w: 8.8, h: 0.25, fontSize: 10, color: C.grey, align: al, margin: 0}));
     }
     else if(s.type === 'kpis'){
-      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title);
-      var n = s.items.length, gap = 0.25, kw = (8.8 - gap * (n - 1)) / n, items = rtl ? s.items.slice().reverse() : s.items;
-      items.forEach(function(it, i){
-        var x = 0.6 + i * (kw + gap);
-        slide.addShape('roundRect', {x: x, y: 1.7, w: kw, h: 2.7, rectRadius: 0.1, fill: {color: PAL.light}, line: {color: PAL.line, width: 0.75}});
-        slide.addShape('rect', {x: x + 0.2, y: 1.7, w: kw - 0.4, h: 0.07, fill: {color: i % 2 ? PAL.red : PAL.navy}, line: {color: i % 2 ? PAL.red : PAL.navy, width: 0}});
-        var vf = it.value.length > 11 ? 18 : (it.value.length > 9 ? 20 : (it.value.length > 6 ? 28 : 34));
-        slide.addText(it.value.replace(/ /g, '\u00a0'), base({x: x + 0.1, y: 2.0, w: kw - 0.2, h: 0.9, fontSize: vf, bold: true, color: PAL.navy, align: 'center', valign: 'middle', margin: 0}));
-        slide.addText(it.label, base({x: x + 0.15, y: 2.95, w: kw - 0.3, h: 0.6, fontSize: 14, bold: true, color: PAL.ink, align: 'center', valign: 'middle', margin: 0}));
-        if(it.note) slide.addText(it.note, base({x: x + 0.15, y: 3.55, w: kw - 0.3, h: 0.7, fontSize: 11.5, color: PAL.grey, align: 'center', valign: 'top', margin: 0}));
+      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title, curSec);
+      var kn = s.items.length, gap = 0.25, kw = (8.8 - gap * (kn - 1)) / kn, plainK = idx % 2 === 1;
+      s.items.forEach(function(it, i){
+        var x = 0.6 + i * (kw + gap), vf = it.value.length > 11 ? 18 : (it.value.length > 9 ? 20 : (it.value.length > 6 ? 28 : 34)), col = i % 2 ? C.accent : C.primary;
+        if(plainK){
+          if(i > 0) rect(slide, x - gap / 2, 1.9, 0.01, 2.3, C.line);
+          slide.addText(it.value.replace(/ /g, '\u00a0'), head({x: mx(x, kw), y: 2.0, w: kw, h: 1.0, fontSize: vf + 6, bold: true, color: col, align: al, valign: 'middle', margin: 0}));
+          rect(slide, x, 3.05, 0.5, 0.05, col);
+          slide.addText(it.label, base({x: mx(x, kw), y: 3.2, w: kw - 0.1, h: 0.6, fontSize: 14, bold: true, color: C.ink, align: al, valign: 'top', margin: 0}));
+          if(it.note) slide.addText(it.note, base({x: mx(x, kw), y: 3.85, w: kw - 0.1, h: 0.8, fontSize: 11.5, color: C.grey, align: al, valign: 'top', margin: 0}));
+        } else {
+          rrect(slide, x, 1.7, kw, 2.7, C.light, C.line, 0.1);
+          rect(slide, x + 0.2, 1.7, kw - 0.4, 0.07, col);
+          slide.addText(it.value.replace(/ /g, '\u00a0'), head({x: mx(x + 0.1, kw - 0.2), y: 2.0, w: kw - 0.2, h: 0.9, fontSize: vf, bold: true, color: C.primary, align: 'center', valign: 'middle', margin: 0}));
+          slide.addText(it.label, base({x: mx(x + 0.15, kw - 0.3), y: 2.95, w: kw - 0.3, h: 0.6, fontSize: 14, bold: true, color: C.ink, align: 'center', valign: 'middle', margin: 0}));
+          if(it.note) slide.addText(it.note, base({x: mx(x + 0.15, kw - 0.3), y: 3.55, w: kw - 0.3, h: 0.7, fontSize: 11.5, color: C.grey, align: 'center', valign: 'top', margin: 0}));
+        }
       });
     }
     else if(s.type === 'timeline'){
-      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title);
-      var m = s.steps.length, sw = 8.8 / m, steps = rtl ? s.steps.slice().reverse() : s.steps;
-      slide.addShape('line', {x: 0.6 + sw / 2, y: 2.95, w: 8.8 - sw, h: 0, line: {color: PAL.line, width: 3}});
-      steps.forEach(function(st, i){
-        var cx = 0.6 + sw * i + sw / 2, order = rtl ? (m - i) : (i + 1);
-        slide.addShape('ellipse', {x: cx - 0.24, y: 2.71, w: 0.48, h: 0.48, fill: {color: order % 2 ? PAL.navy : PAL.red}, line: {color: 'FFFFFF', width: 2}});
-        slide.addText(String(order), base({x: cx - 0.24, y: 2.71, w: 0.48, h: 0.48, fontSize: 14, bold: true, color: PAL.white, align: 'center', valign: 'middle', margin: 0}));
-        if(st.date) slide.addText(st.date, base({x: cx - sw / 2 + 0.05, y: 2.0, w: sw - 0.1, h: 0.5, fontSize: 12, bold: true, color: PAL.red, align: 'center', valign: 'bottom', margin: 0}));
-        slide.addText(st.label, base({x: cx - sw / 2 + 0.05, y: 3.35, w: sw - 0.1, h: 0.55, fontSize: 14, bold: true, color: PAL.navy, align: 'center', valign: 'top', margin: 0}));
-        if(st.text) slide.addText(st.text, base({x: cx - sw / 2 + 0.05, y: 3.95, w: sw - 0.1, h: 1.0, fontSize: 11, color: PAL.grey, align: 'center', valign: 'top', margin: 0}));
+      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title, curSec);
+      var m = s.steps.length, sw = 8.8 / m;
+      slide.addShape('line', {x: 0.6 + sw / 2, y: 2.95, w: 8.8 - sw, h: 0, line: {color: C.line, width: 3}});
+      s.steps.forEach(function(st, i){
+        var cx0 = 0.6 + sw * i, order = i + 1, col = order % 2 ? C.primary : C.accent;
+        slide.addShape('ellipse', {x: mx(cx0 + sw / 2 - 0.24, 0.48), y: 2.71, w: 0.48, h: 0.48, fill: {color: col}, line: {color: 'FFFFFF', width: 2}});
+        slide.addText(String(order), base({x: mx(cx0 + sw / 2 - 0.24, 0.48), y: 2.71, w: 0.48, h: 0.48, fontSize: 14, bold: true, color: 'FFFFFF', align: 'center', valign: 'middle', margin: 0}));
+        if(st.date) slide.addText(st.date, base({x: mx(cx0 + 0.05, sw - 0.1), y: 2.0, w: sw - 0.1, h: 0.5, fontSize: 12, bold: true, color: C.accent, align: 'center', valign: 'bottom', margin: 0}));
+        slide.addText(st.label, base({x: mx(cx0 + 0.05, sw - 0.1), y: 3.35, w: sw - 0.1, h: 0.55, fontSize: 14, bold: true, color: C.primary, align: 'center', valign: 'top', margin: 0}));
+        if(st.text) slide.addText(st.text, base({x: mx(cx0 + 0.05, sw - 0.1), y: 3.95, w: sw - 0.1, h: 1.0, fontSize: 11, color: C.grey, align: 'center', valign: 'top', margin: 0}));
       });
+    }
+    else if(s.type === 'big_number'){
+      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title || s.label, curSec);
+      var bl = s.value.length, bf = bl > 11 ? 48 : (bl > 8 ? 60 : (bl > 5 ? 76 : 96));
+      slide.addText(s.value.replace(/ /g, '\u00a0'), head({x: mx(0.6, 5.0), y: 1.6, w: 5.0, h: 2.6, fontSize: bf, bold: true, color: C.accent, align: al, valign: 'middle', margin: 0}));
+      rect(slide, 5.85, 1.9, 0.02, 2.0, C.line);
+      slide.addText(s.label, head({x: mx(6.1, 3.3), y: 1.9, w: 3.3, h: 0.9, fontSize: 20, bold: true, color: C.primary, align: al, valign: 'top', margin: 0}));
+      if(s.text) slide.addText(s.text, base({x: mx(6.1, 3.3), y: 2.85, w: 3.3, h: 1.4, fontSize: 14, color: C.grey, align: al, valign: 'top', margin: 0}));
+    }
+    else if(s.type === 'quote'){
+      slide = pptx.addSlide({masterName: 'Y_LIGHT'});
+      var qo = head({x: mx(0.8, 1.5), y: 0.45, w: 1.5, h: 1.5, fontSize: 150, bold: true, color: C.accent, align: al, valign: 'top', margin: 0}); qo.rtlMode = false;
+      slide.addText('\u201C', qo);
+      var qf = s.text.length > 150 ? 20 : (s.text.length > 90 ? 24 : 28);
+      slide.addText(s.text, head({x: mx(1.4, 7.2), y: 1.6, w: 7.2, h: 2.3, fontSize: qf, color: C.primary, align: al, valign: 'middle', margin: 0}));
+      if(s.author){ rect(slide, 1.4, 4.15, 0.5, 0.05, C.accent); slide.addText(s.author, base({x: mx(1.4, 7.2), y: 4.25, w: 7.2, h: 0.4, fontSize: 14, color: C.grey, align: al, valign: 'top', margin: 0})); }
+    }
+    else if(s.type === 'agenda'){
+      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title, curSec);
+      var an = s.items.length, ar2 = Math.min(0.62, 3.5 / an);
+      s.items.forEach(function(it, i){
+        var y = 1.5 + i * ar2;
+        slide.addText(('0' + (i + 1)).slice(-2), head({x: mx(0.7, 0.9), y: y, w: 0.9, h: ar2, fontSize: 22, bold: true, color: C.accent, align: al, valign: 'middle', margin: 0}));
+        slide.addText(it, base({x: mx(1.7, 7.6), y: y, w: 7.6, h: ar2, fontSize: ar2 > 0.5 ? 19 : 16, color: C.ink, align: al, valign: 'middle', margin: 0}));
+        if(i < an - 1) rect(slide, 0.7, y + ar2 - 0.01, 8.6, 0.01, C.line);
+      });
+    }
+    else if(s.type === 'image'){
+      slide = pptx.addSlide({masterName: 'Y_CONTENT'}); addTitle(slide, s.title, curSec);
+      imgSizes[idx] = imgSizes[idx] || {w: 4, h: 3};
+      var iz = imgSizes[idx], bw2 = 8.8, bh2 = s.caption ? 3.2 : 3.5, iw = bw2, ih = iw * iz.h / iz.w;
+      if(ih > bh2){ ih = bh2; iw = ih * iz.w / iz.h; }
+      slide.addImage({data: s.src.replace(/^data:/, ''), x: mx(0.6 + (bw2 - iw) / 2, iw), y: 1.45 + (bh2 - ih) / 2, w: iw, h: ih});
+      if(s.caption) slide.addText(s.caption, base({x: 0.6, y: 4.75, w: 8.8, h: 0.35, fontSize: 11, italic: true, color: C.grey, align: 'center', margin: 0}));
     }
     if(slide && s.notes) slide.addNotes(s.notes);
   });
@@ -16656,6 +16828,14 @@ function card(raw){
   ol.appendChild(el('div', '', '1. ' + d.title + ' (الغلاف)'));
   d.slides.forEach(function(s, i){ ol.appendChild(el('div', '', (i + 2) + '. ' + (ICON[s.type] || '•') + ' ' + (s.title || '—'))); });
   det.appendChild(ol); wrap.appendChild(det);
+  var tsel = el('select', 'width:100%;margin-bottom:8px;padding:9px;border-radius:10px;font:inherit;font-size:13px;border:1px solid rgba(120,120,120,.4);');
+  var autoT = pickTheme(d);
+  var o0 = document.createElement('option'); o0.value = ''; o0.textContent = '🎨 السمة: تلقائي (' + autoT.t.label + ')'; tsel.appendChild(o0);
+  Object.keys(THEMES).forEach(function(k){ var o = document.createElement('option'); o.value = k; o.textContent = THEMES[k].label; tsel.appendChild(o); });
+  tsel.value = THEMES[String(spec.theme || '').toLowerCase()] ? String(spec.theme).toLowerCase() : '';
+  tsel.addEventListener('change', function(ev){ ev.stopPropagation(); spec.theme = tsel.value; });
+  tsel.addEventListener('click', function(ev){ ev.stopPropagation(); });
+  wrap.appendChild(tsel);
   var btn = el('button', 'width:100%;padding:11px;border:0;border-radius:12px;background:#0F3D5C;color:#fff;font:inherit;font-size:14px;font-weight:700;cursor:pointer;', '📥 تحميل PowerPoint (.pptx)');
   btn.type = 'button';
   btn.addEventListener('click', async function(ev){
@@ -17634,5 +17814,202 @@ G.EMPCLOUD = {SEC: SEC, K: K, buildFeed: buildFeed, publishAll: publishAll, proc
 })();
 
 </script>
+<script>
+/* ===================================================================
+   ذاكرة المشروع الموحدة
+   المتري والجدول الزمني (Gantt) كيتسجلو أوتوماتيكيا لكل مشروع، وعليوة كيقراهم مع شروط العقد
+   فكل جواب (متري، Gantt، عرض PowerPoint، دردشة). بلا SQL ولا سيرفر جديد.
+   - كل مشروع عندو مفتاحو (alioua_btp_brain_<id>): ما كيكبّرش سجل المشاريع ولا كيبطّأ التطبيق مهما كثرو.
+   - ربط الاسم بالمشروع ذكي (كلمات مميزة)، وإلا ما تعرفش يسول المدير مرة وحدة ويحفظ الجواب.
+   =================================================================== */
+(function(){
+'use strict';
+var G = window, BK = 'alioua_btp_brain_', AK = 'alioua_btp_brain_alias', seen = {}, pending = {}, timer = null;
+var GEN = {}; ['فيلا','مشروع','ورش','عمارة','محل','سكن','شقة','تجزئة','متري','جدول','الجدول','الزمني','عقد','villa','projet','chantier','residence','immeuble','lot','lotissement','appartement','de','du','la','le','des','لوط','al','el'].forEach(function(w){ GEN[w] = 1; });
+function clipS(s, n){ s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+function r2(x){ return (typeof x === 'number' && isFinite(x)) ? Math.round(x * 100) / 100 : null; }
+function ymd(ms){ if(ms == null || !isFinite(ms)) return ''; var x = new Date(ms); return x.getFullYear() + '-' + ('0' + (x.getMonth() + 1)).slice(-2) + '-' + ('0' + x.getDate()).slice(-2); }
+function norm(s){ return String(s || '').toLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[^a-z0-9\u0600-\u06FF\u00C0-\u017F]+/g, ' ').trim(); }
+function toks(s){ return norm(s).split(' ').filter(function(w){ return w.length > 1 && !GEN[w]; }); }
+function hash(s){ var h = 5381; s = String(s); for(var i = 0; i < s.length; i++){ h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; } return h.toString(36); }
+function isAdmin(){ try{ return typeof currentRole === 'undefined' || currentRole === 'admin'; }catch(e){ return true; } }
+
+/* ----- التخزين: مفتاح لكل مشروع (كيتزامن ويتشفر مع باقي alioua_btp_*) ----- */
+function getBrain(p){ try{ var raw = LS.getItem(BK + p.id); if(raw) return JSON.parse(raw); }catch(e){} return p.brain || null; }
+function hasBrain(p){ try{ return !!LS.getItem(BK + p.id) || !!p.brain; }catch(e){ return !!p.brain; } }
+function setBrain(p, b){
+  var s = JSON.stringify(b); if(s.length > 150000) return false;
+  safeSetItem(BK + p.id, s); try{ if(typeof scheduleCloudSync === 'function') scheduleCloudSync(); }catch(e){}
+  return true;
+}
+function getAlias(){ try{ return JSON.parse(LS.getItem(AK) || '{}') || {}; }catch(e){ return {}; } }
+function setAlias(name, id){ var a = getAlias(); a[norm(name)] = id; safeSetItem(AK, JSON.stringify(a)); try{ if(typeof scheduleCloudSync === 'function') scheduleCloudSync(); }catch(e){} }
+
+/* ----- ربط الاسم بالمشروع: تطابق تام، ثم الذاكرة (alias)، ثم الكلمات المميزة ----- */
+function nameScore(text, name){
+  var tq = toks(text), tn = toks(name); if(!tq.length || !tn.length) return 0;
+  var a = tn.filter(function(w){ return tq.indexOf(w) >= 0; }).length / tn.length;
+  var b = tq.filter(function(w){ return tn.indexOf(w) >= 0; }).length / tq.length;
+  return Math.max(a, b);
+}
+function bestProjects(text, ps){
+  var sc = ps.map(function(p){ return {p: p, s: norm(p.name) && norm(p.name) === norm(text) ? 2 : nameScore(text, p.name)}; }).filter(function(x){ return x.s >= 0.67; });
+  sc.sort(function(x, y){ return y.s - x.s; });
+  return sc;
+}
+function findProject(name){
+  var ps = []; try{ ps = loadProjects(); }catch(e){ return null; }
+  if(!ps.length) return null;
+  var n = norm(name), al = n ? getAlias()[n] : null;
+  if(al === 'skip') return null;
+  if(al){ var hit = ps.filter(function(p){ return p.id === al; })[0]; if(hit) return hit; }
+  if(n){ var b = bestProjects(name, ps); if(b.length && (b.length === 1 || b[0].s > b[1].s)) return b[0].p; }
+  return ps.length === 1 ? ps[0] : null;
+}
+
+function toast(msg){
+  try{
+    var e = document.createElement('div');
+    e.style.cssText = 'position:fixed;left:50%;bottom:84px;transform:translateX(-50%);max-width:88%;background:#0F3D5C;color:#fff;padding:9px 14px;border-radius:12px;font-size:13px;z-index:99999;box-shadow:0 4px 14px rgba(0,0,0,.3);direction:rtl;text-align:center;';
+    e.textContent = msg; document.body.appendChild(e);
+    setTimeout(function(){ try{ e.remove(); }catch(x){} }, 3200);
+  }catch(x){}
+}
+/* ما لقيناش المشروع بيقين (بزاف ديال المشاريع): نسولو المدير مرة وحدة ونتفكرو الاختيار */
+function askProject(kindLbl, name, cb){
+  try{
+    var ps = loadProjects();
+    var box = document.createElement('div');
+    box.style.cssText = 'position:fixed;left:0;right:0;bottom:0;max-height:55vh;overflow:auto;background:#fff;color:#1f2933;z-index:100000;padding:14px;border-radius:16px 16px 0 0;box-shadow:0 -6px 24px rgba(0,0,0,.3);direction:rtl;font-size:14px;';
+    var h = document.createElement('div'); h.style.cssText = 'font-weight:700;margin-bottom:8px;';
+    h.textContent = '🗂️ لأي مشروع نسجل هاد ' + kindLbl + (name ? ' (« ' + clipS(name, 40) + ' »)' : '') + '؟'; box.appendChild(h);
+    var close = function(){ try{ box.remove(); }catch(x){} };
+    ps.slice(0, 40).forEach(function(p){
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = p.name || p.id;
+      b.style.cssText = 'display:block;width:100%;text-align:right;padding:10px;margin:4px 0;border:1px solid #d0d7de;border-radius:10px;background:#f4f6f8;font:inherit;';
+      b.onclick = function(){ close(); try{ if(name) setAlias(name, p.id); }catch(x){} cb(p); };
+      box.appendChild(b);
+    });
+    var sk = document.createElement('button'); sk.type = 'button'; sk.textContent = 'تخطّي (ما نسجلوش)';
+    sk.style.cssText = 'display:block;width:100%;padding:10px;margin-top:6px;border:0;border-radius:10px;background:#e5e7eb;font:inherit;';
+    sk.onclick = function(){ close(); try{ if(name) setAlias(name, 'skip'); }catch(x){} }; box.appendChild(sk);
+    document.body.appendChild(box);
+  }catch(e){ console.error('brain picker', e); }
+}
+
+/* ----- ملخصات مدمجة ----- */
+function sumMetre(R){
+  var left = 120;
+  var lots = (R.lots || []).slice(0, 30).map(function(l){
+    var arts = (l.articles || []).slice(0, Math.max(0, left)).map(function(a){ return [a.no, clipS(a.d, 70), a.uLbl || a.u, r2(a.total), a.pu == null ? null : r2(a.pu), r2(a.amount)]; });
+    left -= arts.length;
+    return {c: l.code, t: clipS(l.titre, 60), amt: r2(l.amount), a: arts};
+  });
+  var o = {at: Date.now(), date: (R.meta || {}).date || '', ref: (R.meta || {}).ref || '', client: (R.meta || {}).client || '',
+           ht: r2(R.ht), tva: r2(R.tva), ttc: r2(R.ttc), tvaRate: R.tvaRate, hasPrices: !!R.hasPrices, lots: lots};
+  o.fp = hash(JSON.stringify([o.ht, o.ttc, lots]));
+  return o;
+}
+function sumGantt(R){
+  var b = R.base || {}, tasks = (b.tasks || []).slice(0, 80).map(function(t){ return [t.id, clipS(t.nom, 50), ymd(t.startMs), ymd(t.endMs), t.crit ? 1 : 0, t.done ? 1 : 0]; });
+  var m = R.meta || {};
+  var o = {at: Date.now(), mode: m.mode || '', start: ymd(b.startMs != null ? b.startMs : m.debut), deadline: ymd(m.deadline), delaiJours: m.delaiJours || null,
+           finish: ymd(b.finishMs), delay: (b.delay == null ? null : b.delay), durCal: R.durCal || null, stats: R.stats || null, tasks: tasks};
+  o.fp = hash(JSON.stringify([o.start, o.finish, o.delay, tasks]));
+  return o;
+}
+function commit(kind, R, p, announce){
+  var sum = kind === 'metre' ? sumMetre(R) : sumGantt(R);
+  var brain = getBrain(p) || {}, prev = brain[kind];
+  if(prev && prev.fp === sum.fp) return false;
+  brain = Object.assign({}, brain); brain[kind] = sum;
+  if(!setBrain(p, brain)) return false;
+  if(announce !== false) toast('🗂️ ' + (kind === 'metre' ? 'المتري' : 'الجدول الزمني') + ' تسجل فملف المشروع «' + clipS(p.name, 30) + '»');
+  return true;
+}
+function save(kind, R, announce, explicit){
+  if(!isAdmin() || !R || !R.meta) return false;
+  var p = findProject(R.meta.projet);
+  if(p) return commit(kind, R, p, announce);
+  var n = 0; try{ n = loadProjects().length; }catch(e){}
+  if(!explicit && getAlias()[norm(R.meta.projet)] === 'skip') return false;
+  if(n > 1) askProject(kind === 'metre' ? 'المتري' : 'الجدول الزمني', R.meta.projet, function(pp){ commit(kind, R, pp, announce); });
+  return false;
+}
+
+/* تسجيل أوتوماتيكي: غير للنتيجة الجديدة (ماشي إعادة رسم الدردشة القديمة) */
+function lastModelAge(){
+  try{ for(var i = messages.length - 1; i >= 0; i--){ if(messages[i] && messages[i].role === 'model') return Date.now() - (messages[i].time || 0); } }catch(e){}
+  return Infinity;
+}
+function consider(kind, R, data){
+  var fp = kind + hash(JSON.stringify(data || {}).slice(0, 300000));
+  if(seen[fp]) return; seen[fp] = 1;
+  if(lastModelAge() > 120000) return;
+  pending[kind] = R;
+  clearTimeout(timer);
+  timer = setTimeout(function(){ var p = pending; pending = {}; Object.keys(p).forEach(function(k){ try{ save(k, p[k]); }catch(e){ console.error('brain', e); } }); }, 1500);
+}
+try{
+  var _cb = computeBordereau;
+  computeBordereau = function(data){ var R = _cb.apply(this, arguments); try{ consider('metre', R, data); }catch(e){} return R; };
+  var _cg = computeGantt;
+  computeGantt = function(data){ var R = _cg.apply(this, arguments); try{ consider('gantt', R, data); }catch(e){} return R; };
+  var _ob = openBordereauPreview;
+  openBordereauPreview = function(R){ try{ save('metre', R, undefined, true); }catch(e){} return _ob.apply(this, arguments); };
+  var _og = openGanttPreview;
+  openGanttPreview = function(R){ try{ save('gantt', R, undefined, true); }catch(e){} return _og.apply(this, arguments); };
+}catch(e){ console.error('ذاكرة المشروع: تعذر الربط', e); }
+
+/* ----- قراءة الذاكرة: عليوة كيشوفها فكل جواب مرتبط بالمشروع ----- */
+function brainText(q, mode){
+  var all = []; try{ all = loadProjects(); }catch(e){ return ''; }
+  var wantContract = mode === 'metre';
+  var named = bestProjects(q, all).map(function(x){ return x.p; });
+  var pick = named.length ? named : (all.length === 1 ? all : []);
+  if(!pick.length){
+    var withB = all.filter(hasBrain);
+    if(!withB.length) return '';
+    return '\n\n[ذاكرة المشروع: كاين متري/جدول زمني محفوظ للمشاريع: ' + withB.slice(0, 12).map(function(p){ return p.name; }).join(' ، ') + (withB.length > 12 ? ' ...' : '') + ' — إلا تعلق الطلب بواحد منهم سول المدير على اسمو.]';
+  }
+  var out = '';
+  pick.slice(0, 2).forEach(function(p){
+    var b = getBrain(p) || {}, T = p.terms || {}, h = '\n\n[ذاكرة المشروع الموحدة «' + p.name + '» — محفوظة أوتوماتيكيا من تحاليل سابقة: هي المرجع. ما تعاودش تحسب من الصفر إلا طلب المدير تعديل، وقارن دائما مع العقد والمحاسبة. ذكّر بتاريخ النسخة المحفوظة]\n';
+    if(b.metre){
+      var m = b.metre;
+      h += 'المتري (نسخة ' + (m.date || ymd(m.at)) + '): ' + (m.hasPrices ? 'HT=' + m.ht + ' | TTC=' + m.ttc + ' | ' : 'بلا أثمنة | ') + 'لوطات:\n';
+      (m.lots || []).forEach(function(l){ h += '- ' + l.c + ' ' + l.t + (l.amt ? ' = ' + l.amt : '') + ' : ' + (l.a || []).slice(0, 25).map(function(a){ return a[0] + ' ' + a[1] + ' ' + a[3] + a[2]; }).join(' ; ') + '\n'; });
+    }
+    if(b.gantt){
+      var g = b.gantt, crit = (g.tasks || []).filter(function(t){ return t[4] && !t[5]; }).slice(0, 12).map(function(t){ return t[1] + ' (' + t[2] + '→' + t[3] + ')'; });
+      h += 'الجدول الزمني (نسخة ' + ymd(g.at) + '): بداية ' + (g.start || '—') + ' | نهاية متوقعة ' + (g.finish || '—') + ' | أجل العقد ' + (g.deadline || '—') + (g.delay != null ? ' | الفارق ' + g.delay + ' يوم' : '') + (g.stats ? ' | ' + g.stats.tasks + ' مهمة، ' + g.stats.done + ' منجزة' : '') + '\nالمهام الحرجة: ' + (crit.join(' ؛ ') || '—') + '\n';
+    }
+    if(!b.metre && !b.gantt) return;
+    if(wantContract){
+      h += 'العقد: ' + (T.days ? 'أجل ' + T.days + ' يوم' : 'أجل غير مسجل') + (T.start ? ' من ' + T.start : '') + (T.penaltyPerDay ? ' | غرامة/يوم ' + T.penaltyPerDay + ' DH' : '') + (p.contractDigest && p.contractDigest.text ? '\nملخص العقد: ' + clipS(p.contractDigest.text, 900) : '') + '\n';
+    }
+    out += h;
+  });
+  return out.slice(0, 4200);
+}
+try{
+  var _sp3 = _yunusFullSystemPrompt;
+  _yunusFullSystemPrompt = function(msgs){
+    var base = _sp3.apply(this, arguments);
+    try{
+      if(!isAdmin()) return base;
+      var lu = ((msgs || []).slice().reverse().find(function(m){ return m && m.role === 'user'; }) || {}).text || '';
+      var mode = (typeof _aliouaMode === 'function') ? _aliouaMode(msgs) : '';
+      var rel = mode || /متري|métré|metre|bordereau|جدول|planning|gantt|مشروع|ورش|عقد|عرض تقديمي|powerpoint|pptx|présentation|تقرير|rapport/i.test(lu);
+      var named = false; try{ named = bestProjects(lu, loadProjects()).length > 0; }catch(e){}
+      if(!rel && !named) return base;
+      return base + brainText(lu, mode);
+    }catch(e){ return base; }
+  };
+}catch(e){ console.error('ذاكرة المشروع: تعذر ربط السياق', e); }
+G.YBRAIN = {save: save, text: brainText, find: findProject, sumMetre: sumMetre, sumGantt: sumGantt};
+})();
+</script>
+
 </body>
 </html>
