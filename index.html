@@ -7407,12 +7407,13 @@ function saveAllSettings(){
     window.scrollTo(0,0);
     return;
   }
-  setApiKey(val);
-  setGroqKey(orVal);
-  setHfUrl(document.getElementById('hfUrlInput').value.trim());
-  setHfKey(document.getElementById('hfKeyInput').value.trim());
-  setGcalClientId(document.getElementById('gcalClientIdInput').value.trim());
-  setGttsKey(document.getElementById('gttsKeyInput').value.trim());
+  const _keep = (cur, nv, set)=>{ if(nv === '' && cur) return; set(nv); };   // الفراغ ما كيعوّضش مفتاحا محفوظ
+  _keep(getApiKey(), val, setApiKey);
+  _keep(getGroqKey(), orVal, setGroqKey);
+  _keep(getHfUrl(), document.getElementById('hfUrlInput').value.trim(), setHfUrl);
+  _keep(getHfKey(), document.getElementById('hfKeyInput').value.trim(), setHfKey);
+  _keep(getGcalClientId(), document.getElementById('gcalClientIdInput').value.trim(), setGcalClientId);
+  _keep(getGttsKey(), document.getElementById('gttsKeyInput').value.trim(), setGttsKey);
   setFirebaseDbUrl(document.getElementById('fbDbUrlInput').value.trim());
   setSyncCode(document.getElementById('syncCodeInput').value.trim());
   // رفع فوري للمفاتيح للسحابة (بلا انتظار)، باش ما تضيعش حتى لو تسدت الصفحة مباشرة بعد الحفظ
@@ -7529,6 +7530,7 @@ function _applyAllAppData(data){
   if(!data || typeof data !== 'object') return;
   Object.keys(data).forEach(key=>{
     if(key.startsWith('alioua_btp_') && !CLOUD_SYNC_EXCLUDE.includes(key) && data[key] !== null && data[key] !== undefined){
+      if(typeof data[key] === 'string' && data[key].trim() === '' && (LS.getItem(key) || '').trim() !== '') return;   // حماية: الفراغ ما كيمسحش مفتاحا موجود
       safeSetItem(key, data[key]);
     }
   });
@@ -15476,7 +15478,7 @@ function buildShareBtn(blob){
 
 /* ---------- بدء التشغيل ---------- */
 // بصمة النسخة: باش تعرف شمن نسخة محملة فالتطبيق
-try{ const _v = document.createElement('div'); _v.textContent = 'نسخة 09-12-2026 (عروض PowerPoint)'; _v.style.cssText = 'position:fixed; left:8px; bottom:4px; font-size:10px; opacity:.5; color:#999; z-index:99998; pointer-events:none;'; document.body.appendChild(_v); }catch(e){}
+try{ const _v = document.createElement('div'); _v.textContent = 'نسخة 12-12-2026 (معاينة الملفات · محاسبة تحليلية · إنجاز الأشغال)'; _v.style.cssText = 'position:fixed; left:8px; bottom:4px; font-size:10px; opacity:.5; color:#999; z-index:99998; pointer-events:none;'; document.body.appendChild(_v); }catch(e){}
 
 if('serviceWorker' in navigator){
   window.addEventListener('load', ()=>{
@@ -15484,7 +15486,7 @@ if('serviceWorker' in navigator){
   });
   // تنظيف لمرة واحدة: يمسح النسخ القديمة المخزّنة ثم يعيد التحميل
   try{
-    const BUILD='deck-2026-12-09a';
+    const BUILD='full-2026-12-12a';
     if(LS.getItem('alioua_build') !== BUILD){
       LS.setItem('alioua_build', BUILD);
       try{ LS.removeItem('alioua_btp_cerebras_key'); }catch(e){}
