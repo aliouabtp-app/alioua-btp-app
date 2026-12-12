@@ -1,0 +1,53 @@
+name: Build Yunus Windows App
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths: ['index.html', 'manifest.json', 'service-worker.js', 'icons/**', 'vendor/**', 'desktop/**', '.github/workflows/build-desktop.yml']
+permissions:
+  contents: write
+concurrency:
+  group: desktop-build
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Prepare app files
+        shell: bash
+        run: |
+          mkdir -p desktop/app/icons desktop/app/vendor desktop/build
+          cp index.html manifest.json service-worker.js desktop/app/
+          cp icons/* desktop/app/icons/
+          cp vendor/* desktop/app/vendor/
+          cp icons/icon-512.png desktop/build/icon.png
+      - name: Version
+        shell: bash
+        working-directory: desktop
+        run: npm version "1.${{ github.run_number }}.0" --no-git-tag-version --allow-same-version
+      - name: Install
+        shell: bash
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+      - name: Build installer
+        shell: bash
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --win nsis --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yunus-windows
+          path: desktop/dist/Yunus-Setup.exe
+      - name: Publish download link (Releases)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: windows-latest
+          name: "يونس Windows — آخر نسخة"
+          body: "برنامج تثبيت يونس للحاسوب (النسخة ${{ github.run_number }}). نزّلو وشغّلو: إلا ظهرات رسالة Windows الزرقاء اضغط «مزيد من المعلومات» ثم «تشغيل على أي حال»."
+          files: desktop/dist/Yunus-Setup.exe
+          make_latest: false

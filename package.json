@@ -1,0 +1,51 @@
+{
+  "name": "yunus-alioua-btp-desktop",
+  "productName": "Yunus ALIOUA BTP",
+  "version": "1.0.0",
+  "description": "يونس — مساعد الذكي لتسيير شركة ALIOUA BTP",
+  "author": "ALIOUA BTP",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "ma.aliouabtp.yunus.desktop",
+    "productName": "Yunus ALIOUA BTP",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "app/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Yunus ALIOUA BTP",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Yunus-Setup.exe"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "appId": "ma.aliouabtp.yunus",
+  "appName": "يونس ALIOUA BTP",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}
