@@ -39,9 +39,11 @@ jobs:
       - name: Prepare web assets
         run: |
           mkdir -p www/icons www/vendor
-          cp index.html manifest.json service-worker.js www/
-          cp icons/* www/icons/
-          cp vendor/* www/vendor/
+          cp index.html www/
+          for f in manifest.json service-worker.js; do if [ -f "$f" ]; then cp "$f" www/; fi; done
+          if [ -d icons ]; then cp -r icons/. www/icons/; fi
+          if [ -d vendor ]; then cp -r vendor/. www/vendor/; fi
+          ls -R www | head -30
       - name: Install
         run: npm install --no-audit --no-fund
       - name: Add Android platform
