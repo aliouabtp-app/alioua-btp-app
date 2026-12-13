@@ -5263,6 +5263,11 @@ loadGcalToken();
 /* ربط Google بإعادة التوجيه (يعمل في Brave/أندرويد بلا نافذة منبثقة) */
 function gcalRedirectUri(){ return location.origin + location.pathname.replace(/index\.html$/, ''); }
 function gcalStartRedirect(clientId){
+  /* داخل تطبيق الهاتف/الحاسوب Google كيمنع هاد الطريقة (redirect_uri_mismatch)، فما نخرجوش المستخدم للمتصفح */
+  if((window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) || location.protocol === 'app:'){
+    try{ if(!window.__gcalNativeNoted){ window.__gcalNativeNoted = true; apptToast('ℹ️ ربط Google Calendar ما كيخدمش داخل التطبيق. استعمل زر 📅 فكل موعد (كيحل Google Calendar) أو «تقويم الهاتف (.ics)».'); } }catch(e){}
+    return;
+  }
   location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({client_id: clientId, redirect_uri: gcalRedirectUri(), response_type: 'token', scope: 'https://www.googleapis.com/auth/calendar.events', include_granted_scopes: 'true', state: 'gcal'}).toString();
 }
 (function(){
