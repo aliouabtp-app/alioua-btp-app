@@ -15478,7 +15478,7 @@ function buildShareBtn(blob){
 
 /* ---------- بدء التشغيل ---------- */
 // بصمة النسخة: باش تعرف شمن نسخة محملة فالتطبيق
-try{ const _v = document.createElement('div'); _v.textContent = 'نسخة 12-12-2026 (معاينة الملفات · محاسبة تحليلية · إنجاز الأشغال)'; _v.style.cssText = 'position:fixed; left:8px; bottom:4px; font-size:10px; opacity:.5; color:#999; z-index:99998; pointer-events:none;'; document.body.appendChild(_v); }catch(e){}
+try{ const _v = document.createElement('div'); _v.textContent = 'نسخة 13-12-2026 (أيقونة جديدة · إشعارات أصلية · معاينة الملفات)'; _v.style.cssText = 'position:fixed; left:8px; bottom:4px; font-size:10px; opacity:.5; color:#999; z-index:99998; pointer-events:none;'; document.body.appendChild(_v); }catch(e){}
 
 if('serviceWorker' in navigator){
   window.addEventListener('load', ()=>{
@@ -15486,7 +15486,7 @@ if('serviceWorker' in navigator){
   });
   // تنظيف لمرة واحدة: يمسح النسخ القديمة المخزّنة ثم يعيد التحميل
   try{
-    const BUILD='full-2026-12-12a';
+    const BUILD='full-2026-12-13a';
     if(LS.getItem('alioua_build') !== BUILD){
       LS.setItem('alioua_build', BUILD);
       try{ LS.removeItem('alioua_btp_cerebras_key'); }catch(e){}
@@ -18565,6 +18565,85 @@ function _islamGreetHint(msgs){
   }catch(e){ return ''; }
 }
 function _islamRule(msgs){ return YUNUS_ISLAM_RULE + _islamGreetHint(msgs); }
+</script>
+<script>
+/* ===================================================================
+   إشعارات أصلية (Android) للمواعيد: كتتجدول على الهاتف نفسو، وكتوصلك حتى والتطبيق مسدود.
+   كيخدم غير داخل APK (Capacitor)؛ فالمتصفح كيبقى النظام القديم.
+   =================================================================== */
+(function(){
+  var C = window.Capacitor;
+  if(!C || typeof C.isNativePlatform !== 'function' || !C.isNativePlatform()) return;
+  var LN = (C.Plugins || {}).LocalNotifications;
+  if(!LN) return;
+  var perm = 'default', timer = null;
+  function setPerm(p){
+    perm = (p === 'granted') ? 'granted' : (p === 'denied' ? 'denied' : 'default');
+    try{ if(typeof updateApptToolsUI === 'function') updateApptToolsUI(); }catch(e){}
+  }
+  function idFor(aid, k){ var h = 5381, s = String(aid); for(var i = 0; i < s.length; i++){ h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; } return (h % 1000000000) * 2 + k; }
+  async function syncAll(){
+    if(perm !== 'granted') return;
+    var list = []; try{ list = loadAppts(); }catch(e){ return; }
+    var now = Date.now(), items = [];
+    list.forEach(function(a){
+      if(!a || a.done) return;
+      var t = new Date(a.dt).getTime(); if(isNaN(t)) return;
+      var t30 = t - 30 * 60000;
+      if(t30 > now + 5000) items.push({id: idFor(a.id, 0), title: '⏰ بعد 30 دقيقة: ' + a.title, body: a.notes || '', schedule: {at: new Date(t30), allowWhileIdle: true}, channelId: 'appts'});
+      if(t > now + 5000) items.push({id: idFor(a.id, 1), title: '⏰ حان موعدك: ' + a.title, body: a.notes || 'الموعد الآن', schedule: {at: new Date(t), allowWhileIdle: true}, channelId: 'appts'});
+    });
+    items.sort(function(x, y){ return x.schedule.at - y.schedule.at; });
+    try{
+      var pend = await LN.getPending();
+      if(pend && pend.notifications && pend.notifications.length) await LN.cancel({notifications: pend.notifications.map(function(n){ return {id: n.id}; })});
+    }catch(e){}
+    try{ if(items.length) await LN.schedule({notifications: items.slice(0, 60)}); }catch(e){ console.error('LocalNotifications.schedule', e); }
+  }
+  function syncSoon(){ clearTimeout(timer); timer = setTimeout(function(){ syncAll(); }, 1500); }
+
+  /* استبدال دوال الإشعار الخاصة بالمتصفح */
+  window.apptNotifState = function(){ return perm; };
+  window.apptRequestNotifPermission = async function(){
+    try{ var r = await LN.requestPermissions(); setPerm(r && r.display); if(perm === 'granted') syncAll(); }catch(e){}
+    return perm;
+  };
+  /* داخل التطبيق: تنبيه مرئي وصوتي فقط (الإشعار الأصلي كيجي لوحدو من الجدولة) */
+  window.apptShowNotification = async function(title, body){
+    try{ apptToast(title + (body ? '\n' + body : '')); }catch(e){}
+    try{ if(navigator.vibrate) navigator.vibrate([200, 100, 200]); }catch(e){}
+    try{ apptBeep(); }catch(e){}
+    return true;
+  };
+  var _save = window.saveAppts;
+  if(typeof _save === 'function') window.saveAppts = function(){ var r = _save.apply(this, arguments); syncSoon(); return r; };
+  var _ui = window.updateApptToolsUI;
+  window.updateApptToolsUI = function(){
+    var r = _ui ? _ui.apply(this, arguments) : undefined;
+    try{
+      var st = document.getElementById('apptNotifStatus');
+      if(st){
+        if(perm === 'denied') st.textContent = '⛔ الإشعارات محظورة: فعّلها من إعدادات الهاتف ← التطبيقات ← يونس ← الإشعارات.';
+        else if(perm === 'granted') st.textContent = '✅ الإشعارات مفعّلة (المواعيد كتوصلك حتى والتطبيق مسدود)';
+      }
+    }catch(e){}
+    return r;
+  };
+  document.addEventListener('visibilitychange', function(){ if(document.visibilityState === 'visible') syncSoon(); });
+
+  (async function init(){
+    try{ await LN.createChannel({id: 'appts', name: 'مواعيد يونس', description: 'تذكير بالمواعيد', importance: 5, visibility: 1, vibration: true}); }catch(e){}
+    try{
+      var r = await LN.checkPermissions(), p = r && r.display;
+      if(p === 'prompt' || p === 'prompt-with-rationale'){
+        var asked = false; try{ asked = localStorage.getItem('alioua_native_notif_asked') === '1'; }catch(e){}
+        if(!asked){ try{ localStorage.setItem('alioua_native_notif_asked', '1'); }catch(e){} var q = await LN.requestPermissions(); p = q && q.display; }
+      }
+      setPerm(p);
+      if(perm === 'granted') syncAll();
+    }catch(e){ console.error('LocalNotifications.init', e); }
+  })();
+})();
 </script>
 </body>
 </html>
