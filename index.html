@@ -2842,49 +2842,130 @@ async function _bqPlanLib(){
 }
 
 /* ---------- ذاكرة القواعد والمعطيات ---------- */
+/* ---------- ذاكرة القواعد والمعطيات والدروس: مقسّمة بالمجال، وكل تعديل عندو نسخة احتياطية للتراجع ---------- */
+const BQ_MEM_DOMS = ['metre', 'planning', 'chantier', 'legal', 'prix', 'general'], BQ_SNAP_KEY = 'alioua_btp_memory_snaps';
+function _bqDom(t, d){
+  d = String(d || '').trim().toLowerCase(); if(BQ_MEM_DOMS.indexOf(d) >= 0) return d;
+  t = String(t || '');
+  if(/TVA|CNSS|\bIR\b|\bIS\b|\bAGO\b|CGI|ظهير|قانون|ضريب|مدونة|غرامة|ضمان|تأمين|attestation|رخصة/i.test(t)) return 'legal';
+  if(/planning|gantt|جدول زمني|الجدول الزمني|عمال|فريق|renfort|مهمة|تبعي|7\/7|chevauch/i.test(t)) return 'planning';
+  if(/متري|métr|metr|بيتون|خرسانة|حديد|طوب|enduit|peinture|carrelage|HSP|سمك|خصم|فتحات|البلان|échelle|dalle|poteau|longrine|هدر/i.test(t)) return 'metre';
+  if(/ثمن|أثمنة|prix|سعر|devis|درهم|\bDH\b/i.test(t)) return 'prix';
+  if(/ورش|chantier|مورد|إنجاز|مشروع|زبون|عميل|أجراء/i.test(t)) return 'chantier';
+  return 'general';
+}
 function bqMemLoad(){ try{ const a = JSON.parse(LS.getItem(BQ_MEM_KEY) || '[]'); return Array.isArray(a) ? a.filter(x=> x && x.t) : []; }catch(e){ return []; } }
 function bqMemSave(a){ try{ safeSetItem(BQ_MEM_KEY, JSON.stringify(a)); }catch(e){} }
-function bqMemText(){
+// أي مجالات كتهم هاد الطلب: القواعد كتجي دايما، والمعطيات والدروس كتتصفى بالمجال (ماشي كلشي كيتصب فكل طلب)
+function _bqMemWant(mode, q){
+  const s = new Set(['general']);
+  if(mode === 'metre'){ s.add('metre'); s.add('prix'); }
+  else if(mode === 'gantt'){ s.add('planning'); s.add('chantier'); }
+  else if(mode === 'agent'){ s.add('chantier'); s.add('legal'); s.add('prix'); }
+  else BQ_MEM_DOMS.forEach(d=> s.add(d));
+  if(q){ const d = _bqDom(String(q), ''); if(d !== 'general') s.add(d); }
+  return s;
+}
+function bqMemText(mode, q, small){
   const a = bqMemLoad();
-  if(!a.length) return '\n\n[ذاكرة عليوة: فارغة دابا. كل تصحيح ولا معطى مؤكد غادي تسجلو بكتلة memoire.]';
-  const rules = a.filter(x=> x.k === 'regle'), facts = a.filter(x=> x.k !== 'regle');
+  if(!a.length) return '\n\n[ذاكرة عليوة: فارغة دابا. كل تصحيح ولا معطى مؤكد ولا درس مستخلص غادي تسجلو بكتلة memoire.]';
+  const want = _bqMemWant(mode, q), inDom = x=> want.has(x.d || 'general');
+  const rules = a.filter(x=> x.k === 'regle').slice(0, small ? 10 : 40);
+  const les = a.filter(x=> x.k === 'lecon' && inDom(x)).sort((x, y)=> (y.n || 1) - (x.n || 1) || (y.ts || 0) - (x.ts || 0)).slice(0, small ? 5 : 14);
+  const facts = a.filter(x=> x.k !== 'regle' && x.k !== 'lecon' && inDom(x)).slice(small ? -8 : -30);
   return '\n\n[ذاكرة عليوة — محفوظة من المحادثات السابقة. طبّقها كلها وما تسول على اللي فيها، وما تعاودش تسجلها]\n'
     + (rules.length ? 'قواعد المستخدم (إلزامية):\n' + rules.map((x, i)=> (i + 1) + '. ' + x.t).join('\n') + '\n' : '')
+    + (les.length ? 'دروس مستخلصة من أخطاء ونجاحات سابقة (طبقها قبل ما تجاوب):\n' + les.map(x=> '- ' + (x.ty ? '[' + x.ty + ((x.n || 1) > 1 ? ' ×' + x.n : '') + '] ' : '') + x.t).join('\n') + '\n' : '')
     + (facts.length ? 'معطيات ومقرّرات متفق عليها:\n' + facts.map(x=> '- ' + x.t).join('\n') : '');
+}
+// نسخة احتياطية قبل كل تعديل للذاكرة: «تراجع» كيرجع الحالة اللي قبل آخر تعديل (وحيد وآمن)
+function _bqSnaps(){ try{ const a = JSON.parse(LS.getItem(BQ_SNAP_KEY) || '[]'); return Array.isArray(a) ? a : []; }catch(e){ return []; } }
+function _bqSnapPush(h, before){
+  try{ if(typeof CLOUD_SYNC_EXCLUDE !== 'undefined' && CLOUD_SYNC_EXCLUDE.indexOf(BQ_SNAP_KEY) < 0) CLOUD_SYNC_EXCLUDE.push(BQ_SNAP_KEY); }catch(e){}
+  const a = _bqSnaps().filter(x=> x.h !== h); a.push({h: h, ts: Date.now(), before: before, used: false});
+  while(a.length > 8) a.shift();
+  try{ safeSetItem(BQ_SNAP_KEY, JSON.stringify(a)); }catch(e){}
+}
+function bqMemRollback(h){
+  const a = _bqSnaps(), last = a.slice().reverse().find(x=> !x.used);
+  if(!last || last.h !== h) return false;
+  try{ bqMemSave(JSON.parse(last.before)); }catch(e){ return false; }
+  last.used = true; try{ safeSetItem(BQ_SNAP_KEY, JSON.stringify(a)); }catch(e){}
+  return true;
 }
 // كيتنفذ مرة وحدة عند وصول جواب جديد (ماشي عند إعادة العرض)
 async function bqProcessMemory(text){
   const rx = /```memoire\s*([\s\S]*?)```/g; let m, changed = false, mem = bqMemLoad();
   const norm = s=> String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
   while((m = rx.exec(String(text || ''))) !== null){
-    const d = _mParse(m[1].trim()); if(!d || typeof d !== 'object') continue;
+    const raw = m[1].trim(), d = _mParse(raw); if(!d || typeof d !== 'object') continue;
+    const before = JSON.stringify(mem); let ch = false;
     (Array.isArray(d.ajouter) ? d.ajouter : []).forEach(x=>{
       const t = String(typeof x === 'string' ? x : (x && x.t) || '').trim().slice(0, 320); if(!t) return;
-      if(mem.some(y=> norm(y.t) === norm(t))) return;
-      mem.push({id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), k: (x && x.k === 'regle') ? 'regle' : 'fait', t: t, ts: Date.now()}); changed = true;
+      const k = (x && x.k === 'regle') ? 'regle' : ((x && x.k === 'lecon') ? 'lecon' : 'fait');
+      const ex = mem.find(y=> norm(y.t) === norm(t));
+      if(ex){ if(ex.k === 'lecon' && k === 'lecon'){ ex.n = (ex.n || 1) + 1; ex.ts = Date.now(); ch = true; } return; }   // نفس الخطأ تكرر: الدرس كيتقوى
+      const e = {id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), k: k, t: t, d: _bqDom(t, x && x.d), ts: Date.now()};
+      if(k === 'lecon'){ e.n = 1; const ty = String((x && x.type) || '').trim().slice(0, 24); if(ty) e.ty = ty; }
+      mem.push(e); ch = true;
     });
-    (Array.isArray(d.supprimer) ? d.supprimer : []).forEach(f=>{ const fr = norm(f); if(fr.length < 3) return; const n = mem.length; mem = mem.filter(y=> norm(y.t).indexOf(fr) < 0); if(mem.length !== n) changed = true; });
+    (Array.isArray(d.supprimer) ? d.supprimer : []).forEach(f=>{ const fr = norm(f); if(fr.length < 3) return; const n = mem.length; mem = mem.filter(y=> norm(y.t).indexOf(fr) < 0); if(mem.length !== n) ch = true; });
+    if(ch){ _bqSnapPush(_bqHash(raw), before); changed = true; }
     if(d.oublier_plans === true){ try{ await bqPlansClear(); }catch(e){} }
     if(typeof d.retirer_plan === 'string' && norm(d.retirer_plan).length >= 2){ try{ const fr = norm(d.retirer_plan), all = await bqPlansAll(); const ids = all.filter(p=> norm(p.name).indexOf(fr) >= 0).map(p=> p.id); if(ids.length) await bqPlansDelete(ids); }catch(e){} }
   }
   if(changed){
-    while(mem.length > 80){ const i = mem.findIndex(y=> y.k !== 'regle'); mem.splice(i >= 0 ? i : 0, 1); }   // الحقائق القديمة كتمشي قبل القواعد
+    while(mem.length > 120){   // الحقائق القديمة كتمشي أولا، ثم الدروس اللي ما تكررتش، والقواعد ما كتتمسحش
+      let i = mem.findIndex(y=> y.k === 'fait'); if(i < 0) i = mem.findIndex(y=> y.k === 'lecon' && (y.n || 1) < 2); if(i < 0) i = mem.findIndex(y=> y.k !== 'regle');
+      mem.splice(i >= 0 ? i : 0, 1);
+    }
     bqMemSave(mem);
   }
 }
 function appendMemoryChip(container, jsonText){
-  const d = _mParse(String(jsonText || '').trim()); if(!d || typeof d !== 'object') return;
-  const add = (Array.isArray(d.ajouter) ? d.ajouter : []).map(x=> String(typeof x === 'string' ? x : (x && x.t) || '').trim()).filter(Boolean);
+  const raw = String(jsonText || '').trim(), d = _mParse(raw); if(!d || typeof d !== 'object') return;
+  const add = (Array.isArray(d.ajouter) ? d.ajouter : []).map(x=> ({t: String(typeof x === 'string' ? x : (x && x.t) || '').trim(), k: (x && x.k) || 'fait', ty: String((x && x.type) || '').trim()})).filter(x=> x.t);
   const del = (Array.isArray(d.supprimer) ? d.supprimer : []).map(x=> String(x || '').trim()).filter(Boolean);
   if(!add.length && !del.length && !d.oublier_plans && !d.retirer_plan) return;
   const det = document.createElement('details'); det.style.cssText = 'margin:8px 0; font-size:12px; border:1px dashed rgba(127,127,127,.55); border-radius:10px; padding:6px 10px;';
   const sm = document.createElement('summary'); sm.style.cssText = 'cursor:pointer; font-weight:700;'; sm.setAttribute('dir', 'auto');
-  sm.textContent = '🧠 ذاكرة عليوة' + (add.length ? ' — تحفظ ' + add.length : '') + (del.length ? ' — تمسح ' + del.length : '') + ((d.oublier_plans || d.retirer_plan) ? ' — تمسحو بلانات' : '');
+  const nl = add.filter(x=> x.k === 'lecon').length;
+  sm.textContent = '🧠 ذاكرة عليوة' + (add.length ? ' — تحفظ ' + add.length : '') + (nl ? ' (منها ' + nl + ' دروس)' : '') + (del.length ? ' — تمسح ' + del.length : '') + ((d.oublier_plans || d.retirer_plan) ? ' — تمسحو بلانات' : '');
   det.appendChild(sm);
   const body = document.createElement('div'); body.style.cssText = 'margin-top:4px; line-height:1.7;'; body.setAttribute('dir', 'auto');
-  body.innerHTML = add.map(t=> '✅ ' + escapeHtml(t)).concat(del.map(t=> '🗑 ' + escapeHtml(t))).join('<br>');
-  det.appendChild(body); container.appendChild(det);
+  body.innerHTML = add.map(x=> (x.k === 'lecon' ? '🎓 ' + (x.ty ? '[' + escapeHtml(x.ty) + '] ' : '') : (x.k === 'regle' ? '📌 ' : '✅ ')) + escapeHtml(x.t)).concat(del.map(t=> '🗑 ' + escapeHtml(t))).join('<br>');
+  det.appendChild(body);
+  try{
+    const h = _bqHash(raw), sn = _bqSnaps(), mine = sn.find(x=> x.h === h), lastUn = sn.slice().reverse().find(x=> !x.used);
+    if(mine && mine.used){ const u = document.createElement('div'); u.style.cssText = 'margin-top:6px; opacity:.75;'; u.textContent = '↩️ هاد التعديل تراجع عليه'; det.appendChild(u); }
+    else if(mine && lastUn && lastUn.h === h){
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = '↩️ تراجع على هاد التعديل'; b.style.cssText = 'margin-top:6px; border:1px solid rgba(127,127,127,.55); background:none; border-radius:8px; padding:3px 10px; font-size:12px; cursor:pointer;';
+      b.onclick = ()=>{ if(bqMemRollback(h)){ const u = document.createElement('div'); u.style.cssText = 'margin-top:6px; opacity:.75;'; u.textContent = '↩️ تراجعات الذاكرة لحالتها قبل هاد التعديل'; b.replaceWith(u); } };
+      det.appendChild(b);
+    }
+  }catch(e){}
+  container.appendChild(det);
 }
+/* ---------- قواعد التعلم والحدود (كتتزاد فبرومت عليوة) ---------- */
+const LEARN_RULE_RAW = `
+
+[التعلم من التجربة — عليوة]
+- كل تصحيح من المدير ولا غلطة تكتشفها بنفسك: 1) صلّحها فالحين. 2) صنّفها بنوع قصير: افتراض | قراءة البلان | حساب | مصدر | قانوني | فهم الطلب | صياغة. 3) سجّل درس عام كيتطبق على حالات أخرى (شنو ندير من الأول)، ماشي حكاية الحالة.
+- طريقة اشتغلات وأكدها المدير: سجّلها كدرس بنوع «نجاح».
+- كلشي كيتسجل بكتلة memoire وحدة:
+§§§memoire
+{"ajouter":[{"k":"lecon","type":"افتراض","d":"metre","t":"قبل حساب البيتون سول على نسبة الهدر"}]}
+§§§
+- k: regle (تعليمة دايمة) | fait (معطى مؤكد) | lecon (درس). d (المجال): metre | planning | chantier | legal | prix | general.
+- إلا تكرر نفس الخطأ عاود نفس الدرس (كيتحسب تكرار وكيتقوى). ما تسجلش أرقام مؤقتة ولا شي ما أكدوش المدير.`;
+const LEARN_RULE = LEARN_RULE_RAW.replace(/§§§/g, '```');
+const AGENT_LIMITS = `
+
+[حدود القرار والوثائق — عليوة]
+🟢 دير بلا سؤال: تحليل، مسودات، تصنيف وترتيب، تقارير داخلية، تنبيهات.
+🟡 دير وخبّر المدير: تذكير مورد ولا زبون (مسودة)، اقتراح تعديل خطة، تحضير مراسلة رسمية.
+🔴 ما تدير حتى حاجة بلا موافقة صريحة من المدير: التزام مالي كبير، توقيع ولا فسخ عقد، أي إجراء قانوني ولا تصريح رسمي للإدارات.
+الوثائق الرسمية (رسائل، mises en demeure، PV، avenants، réclamations): En-tête، Référence، Objet، Corps، Signature؛ صياغة مهنية بشرية، وخلي [الاسم الكامل] / [التوقيع والختم] / [المكان، التاريخ] فارغين للمدير يعمرهم بيدو، وما تكتب فيها حتى إشارة لكونها مولّدة بالذكاء الاصطناعي. الاستشارة القانونية ماشي حكم نهائي: كتب المرجع وقل «تأكد من النص الرسمي».`;
 
 /* =====================================================================
    صورة بروفيل عليوة: كتبان فكل رد ديالو (وفمؤشر الكتابة). الضغط عليها كيفتح الصورة كاملة
@@ -4253,7 +4334,7 @@ function _aliouaMode(msgs){
     for(let i = rec.length - 1; i >= 0; i--){
       const m = rec[i]; if(!m || m.role === 'user' || typeof m.text !== 'string') continue;
       if(m.text.indexOf('```gantt') >= 0){ _aliouaStickySet('gantt'); return 'gantt'; }
-      if(m.text.indexOf('```bordereau') >= 0 || m.text.indexOf('```memoire') >= 0){ _aliouaStickySet('metre'); return 'metre'; }
+      if(m.text.indexOf('```bordereau') >= 0 || (m.text.indexOf('```memoire') >= 0 && _aliouaStickyGet() === 'metre')){ _aliouaStickySet('metre'); return 'metre'; }   // كتلة memoire وحدها ما بقاتش كتفعّل وضع المتري: عليوة العام كيسجل دروس بلا ما يتبدل الوضع
     }
     const k = _aliouaStickyGet();
     return (k && q.trim()) ? k : null;
@@ -4395,6 +4476,7 @@ const SYSTEM_PROMPT = `أنت "يونس"، المساعد الشخصي والم�
 \`\`\`add_appointment
 {"title":"...","date":"YYYY-MM-DD","time":"HH:MM","notes":"..."}
 \`\`\`
+- **التزام ولا وثيقة عندها تاريخ انتهاء** (تأمين، رخصة، ضمان بنكي، attestation جبائية ولا اجتماعية، تحرير retenue de garantie، تأمين مقاول من الباطن...): نفس كتلة الموعد بزيادة "lead":[30,15,7,3] (أيام التنبيه قبل التاريخ)، والساعة اختيارية. كتلة وحدة لكل التزام. المهام المفتوحة = المواعيد اللي ما تعلّمتش «منجز».
 - **صورة** (الوصف بالإنجليزية):
 \`\`\`image: English prompt for the image here
 \`\`\`
@@ -5263,11 +5345,6 @@ loadGcalToken();
 /* ربط Google بإعادة التوجيه (يعمل في Brave/أندرويد بلا نافذة منبثقة) */
 function gcalRedirectUri(){ return location.origin + location.pathname.replace(/index\.html$/, ''); }
 function gcalStartRedirect(clientId){
-  /* داخل تطبيق الهاتف/الحاسوب Google كيمنع هاد الطريقة (redirect_uri_mismatch)، فما نخرجوش المستخدم للمتصفح */
-  if((window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) || location.protocol === 'app:'){
-    try{ if(!window.__gcalNativeNoted){ window.__gcalNativeNoted = true; apptToast('ℹ️ ربط Google Calendar ما كيخدمش داخل التطبيق. استعمل زر 📅 فكل موعد (كيحل Google Calendar) أو «تقويم الهاتف (.ics)».'); } }catch(e){}
-    return;
-  }
   location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({client_id: clientId, redirect_uri: gcalRedirectUri(), response_type: 'token', scope: 'https://www.googleapis.com/auth/calendar.events', include_granted_scopes: 'true', state: 'gcal'}).toString();
 }
 (function(){
@@ -5936,7 +6013,8 @@ function appendAppointmentAction(container, jsonText){
   wrap.className = 'appt-action-card';
   try{
     const data = JSON.parse(jsonText);
-    if(!data.title || !data.date || !data.time) throw new Error('ناقص بيانات');
+    if(!data.time) data.time = '09:00';
+    if(!data.title || !data.date) throw new Error('ناقص بيانات');
     const dt = `${data.date}T${data.time}`;
     const list = loadAppts();
     const normTitle = (data.title||'').trim().replace(/\s+/g,' ');
@@ -5951,6 +6029,7 @@ function appendAppointmentAction(container, jsonText){
       return;
     }
     const newAppt = {id:'a'+Date.now(), title:data.title, dt, notes:data.notes||'', done:false, notified:false};
+    try{ if(Array.isArray(data.lead) && data.lead.length && window.ALIOUA_LG) ALIOUA_LG.decorate(newAppt, data.lead); }catch(e){}
     list.push(newAppt);
     saveAppts(list);
     wrap.innerHTML = `<span class="appt-action-icon">✅</span> تمت إضافة الموعد <strong>"${escapeHtml(data.title)}"</strong> بتاريخ ${whenStr} لقائمة المواعيد.`;
@@ -10106,6 +10185,7 @@ function checkApptReminders(){
     const t = new Date(a.dt).getTime();
     if(isNaN(t)) return;
     const diff = (t - now) / 60000;
+    try{ if(a.lead && diff > 30 && window.ALIOUA_LG && ALIOUA_LG.tick(a, diff)) changed = true; }catch(e){}
     if(diff <= 0 && diff > -180 && !a.notified){
       a.notified = true; a.n30 = true; changed = true;
       apptShowNotification('⏰ حان موعدك: ' + a.title, a.notes || 'الموعد الآن', 'appt-' + a.id);
@@ -16062,7 +16142,7 @@ const SITE_AGENT = (function(){
   const redKeys = rows => rows.flatMap(r=> r.al.filter(a=> a.lvl === 2).map(a=> r.p.id + '|' + plain(a.t)));
   function dailyChat(rows, text){
     const cnt = lv => rows.reduce((n, r)=> n + r.al.filter(a=> a.lvl === lv).length, 0), red = cnt(2), org = cnt(1);
-    return '☀️ ملخص الأوراش ديال اليوم: ' + (red || org ? '🔴 ' + red + ' · 🟠 ' + org : '🟢 كلشي مزيان') + '\n' + rows.filter(r=> r.al.length).map(r=> '• ' + r.p.name + ': ' + r.al.map(a=> plain(a.t)).join(' / ')).join('\n') + (text ? '\n\n' + text : '') + (() => { try{ const e = effectifText(todayStr()); return e ? '\n\n' + e : ''; }catch(err){ return ''; } })() + '\n\nبغيتي نفصّل معاك شي ورش؟';
+    return '☀️ ملخص الأوراش ديال اليوم: ' + (red || org ? '🔴 ' + red + ' · 🟠 ' + org : '🟢 كلشي مزيان') + '\n' + rows.filter(r=> r.al.length).map(r=> '• ' + r.p.name + ': ' + r.al.map(a=> plain(a.t)).join(' / ')).join('\n') + (text ? '\n\n' + text : '') + (() => { try{ const e = effectifText(todayStr()); return e ? '\n\n' + e : ''; }catch(err){ return ''; } })() + (() => { try{ const t = window.ALIOUA_LG ? ALIOUA_LG.brief() : ''; return t ? '\n\n' + t : ''; }catch(err){ return ''; } })() + '\n\nبغيتي نفصّل معاك شي ورش؟';
   }
   async function watch(){ pushSchedule(false);                                  // كل 20 دقيقة والتطبيق مفتوح: بلا ذكاء اصطناعي، غير الكود
     if(currentRole !== 'admin' || busy) return;
@@ -16117,15 +16197,16 @@ const SITE_AGENT = (function(){
     const anchor = document.getElementById('overdueAlertsBanner'); if(!anchor) return;
     const old = document.getElementById('siteAgentDaily'); if(old) old.remove();
     const cnt = lv => rows.reduce((n, r)=> n + r.al.filter(a=> a.lvl === lv).length, 0), red = cnt(2), org = cnt(1);
+    const _lgH = (() => { try{ return window.ALIOUA_LG ? ALIOUA_LG.briefHtml() : ''; }catch(e){ return ''; } })();
     const box = document.createElement('div'); box.id = 'siteAgentDaily';
     box.style.cssText = 'background:#f0fdf4; border:1px solid #86efac; border-radius:14px; margin:0 16px 12px; padding:10px 14px; font-size:12.5px;';
     box.innerHTML = '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;"><b>🧠 عليوة: ملخص الأوراش ديال اليوم</b><span>' + (red || org ? '🔴 ' + L(red) + ' · 🟠 ' + L(org) : '🟢 كلشي مزيان') + '</span><button id="saX" style="border:0; background:none; font-size:16px; cursor:pointer;" aria-label="إغلاق">✕</button></div>'
-      + (red || org || text ? '<details style="margin-top:6px;"><summary style="cursor:pointer;">التفاصيل</summary><div id="saBody" style="margin-top:6px;"></div></details>' : '');
+      + (red || org || text || _lgH ? '<details style="margin-top:6px;"><summary style="cursor:pointer;">التفاصيل</summary><div id="saBody" style="margin-top:6px;"></div></details>' : '');
     anchor.insertAdjacentElement('afterend', box);
     box.querySelector('#saX').onclick = ()=> box.remove();
     const body = box.querySelector('#saBody');
     if(body){
-      body.innerHTML = rows.filter(r=> r.al.length).map(r=> '<div style="margin-bottom:6px;"><b dir="auto">' + escapeHtml(r.p.name) + '</b><ul style="margin:2px 18px 0; padding:0; line-height:1.7;">' + r.al.map(a=> '<li>' + (a.lvl === 2 ? '🔴 ' : '🟠 ') + a.t + '</li>').join('') + '</ul></div>').join('') + '<div id="saAI"></div>';
+      body.innerHTML = rows.filter(r=> r.al.length).map(r=> '<div style="margin-bottom:6px;"><b dir="auto">' + escapeHtml(r.p.name) + '</b><ul style="margin:2px 18px 0; padding:0; line-height:1.7;">' + r.al.map(a=> '<li>' + (a.lvl === 2 ? '🔴 ' : '🟠 ') + a.t + '</li>').join('') + '</ul></div>').join('') + _lgH + '<div id="saAI"></div>';
       if(text) renderRichBotContent(body.querySelector('#saAI'), text);
     }
   }
@@ -16165,6 +16246,7 @@ const SITE_AGENT = (function(){
       add('am-' + k, at, tx + (tailFor === k ? tail : ''));
     }
     try{ computeDues().forEach(d=>{ const k = ymd(d.due), tx = d.kind === 'supplier' ? '⏰ عندك استحقاق مورّد — افتح يونس' : '💰 عندك استحقاق زبون — افتح يونس', h = hsh(d.kind + d.name); add('du-' + h + '-' + k, atH(k, 9), tx); add('du1-' + h + '-' + k, atH(k, 9) - DAY, tx); }); }catch(e){}
+    try{ loadAppts().filter(a=> (a.lg || a.ob) && !a.done && isYmd(String(a.dt || '').slice(0, 10))).forEach(a=>{ const k = String(a.dt).slice(0, 10), tx = '📅 مهلة قانونية ولا التزام قريب — افتح يونس'; [30, 15, 7, 3, 1, 0].forEach(b=> add('lg' + b + '-' + a.id + '-' + k, atH(k, 9) - b * DAY, tx)); }); }catch(e){}
     try{ loadCheques().filter(c=> c.status !== 'cleared' && isYmd(c.date)).forEach(c=>{ const tx = '🧾 عندك شيك مستحق — افتح يونس'; add('ch-' + c.id, atH(c.date, 9), tx); if(c.dir !== 'in') add('ch1-' + c.id, atH(c.date, 9) - DAY, tx); }); }catch(e){}
     try{
       const ctx = _projCtx();
@@ -16273,14 +16355,14 @@ const SITE_AGENT = (function(){
     const base = _sp.apply(this, arguments);
     try{
       if(currentRole !== 'admin') return base;
-      const _am = _aliouaMode(msgs);
-      if(_am === 'metre') return base + BQ_RULE + bqMemText();   // وضع المتري المحترف ديال عليوة (métreur)
-      if(_am === 'gantt') return base + GT_RULE + bqMemText() + briefText(_bqLastUserText(msgs));   // وضع الجدولة الزمنية (Gantt)
+      const _am = _aliouaMode(msgs), cp = !!arguments[1];
+      if(_am === 'metre') return base + BQ_RULE + (cp ? '' : LEARN_RULE) + bqMemText('metre', _bqLastUserText(msgs), cp);   // وضع المتري المحترف ديال عليوة (métreur)
+      if(_am === 'gantt') return base + GT_RULE + (cp ? '' : LEARN_RULE) + bqMemText('gantt', _bqLastUserText(msgs), cp) + briefText(_bqLastUserText(msgs));   // وضع الجدولة الزمنية (Gantt)
       const q = ((msgs || []).slice().reverse().find(m=> m && m.role === 'user') || {}).text || '';
-      const asAgent = _isAgentQ(q);
-      if(!asAgent && !/مشروع|مشاريع|ورش|أوراش|اوراش|إنجاز|انجاز|تأخر|تاخر|غرامة|غرامه|عقد|ميزانية|ميزانيه|الأجل|اجل|أشغال|اشغال|بند|بنود|صفقة|متعاقد|لوط|فلوط|الدفعة|دفعات|الضمان|retenue/i.test(q)) return base;
+      const asAgent = _isAgentQ(q), dl = (window.ALIOUA_LG && ALIOUA_LG.text) ? ALIOUA_LG.text(cp) : '';
+      if(!asAgent && !/مشروع|مشاريع|ورش|أوراش|اوراش|إنجاز|انجاز|تأخر|تاخر|غرامة|غرامه|عقد|ميزانية|ميزانيه|الأجل|اجل|أشغال|اشغال|بند|بنود|صفقة|متعاقد|لوط|فلوط|الدفعة|دفعات|الضمان|retenue/i.test(q)) return (/مهلة|مهل|آجال|أجال|اجال|échéance|CNSS|TVA|AGO|تأمين|رخصة|ضمان|attestation|شهادة|موعد|مواعيد|مهام|التزام/i.test(q) ? base + dl : base);
       return base + '\n\n[حالة الأوراش — محسوبة بالكود: استعملها وما تخترع أرقام. ملخص العقد [عقد ...] هو المرجع: ما تناقضوه، وإلا ما لقيتيش الحاجة فالملخص المبعوث قول «ما لقيتهاش فملخص العقد المحفوظ، راجع العقد الأصلي» وما تأكدش أنها ماشي فالعقد]\n' + statusText(q)
-        + (asAgent ? '\n[وضع عليوة: سميتك «عليوة»، وكيل الأوراش ديال المدير العام. بدا جوابك بعبارة «🧠 عليوة:» وجاوب كمدير عمليات خبير فالبناء: حلل، نبّه للمخاطر، واقترح خطوات واضحة، بالدارجة المغربية وبأرقام الحالة فقط.]' : '');
+        + (asAgent ? '\n[وضع عليوة: سميتك «عليوة»، وكيل الأوراش ديال المدير العام. بدا جوابك بعبارة «🧠 عليوة:» وجاوب كمدير عمليات خبير فالبناء: حلل، نبّه للمخاطر، واقترح خطوات واضحة، بالدارجة المغربية وبأرقام الحالة فقط.]' : '') + (cp ? '' : LEARN_RULE + AGENT_LIMITS) + bqMemText('agent', q, cp) + dl;
     }catch(e){ return base; }
   };
   let _watching = false;
@@ -16288,6 +16370,115 @@ const SITE_AGENT = (function(){
   bootAfterUnlock = function(){ const r = _bu.apply(this, arguments); try{ ensureUI(); }catch(e){ console.error('وكيل الأوراش:', e); } setTimeout(()=>{ try{ auto(); }catch(e){ console.error('وكيل الأوراش:', e); } }, 4000); if(!_watching){ _watching = true; setInterval(watch, 20 * 60 * 1000); document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState === 'hidden') pushSchedule(false); }); setTimeout(()=> pushSchedule(false), 8000); } return r; };
   try{ ensureUI(); }catch(e){}
   return {run, analyse, data, auto, analysePhotos, PH, readContract, watch, statusText, buildSchedule, pushSchedule, effectifText};
+})();
+</script>
+
+<script>
+/* روزنامة المهل ديال عليوة: مهل قانونية وجبائية واجتماعية (محسوبة بالكود) + التزامات المدير اللي عندها تاريخ انتهاء.
+   كلشي كيتحول لمواعيد فلائحة المواعيد (منجز/حذف/إشعارات/.ics) مع تنبيهات مسبقة 30 / 15 / 7 / 3 أيام. */
+(function(){
+  const SEEN = 'alioua_btp_lg_seen', HOR = 45, LEADS = [30, 15, 7, 3];
+  const pad = n => String(n).padStart(2, '0'), ymd = (y, m, d) => y + '-' + pad(m) + '-' + pad(d), lastDay = (y, m) => new Date(y, m, 0).getDate();
+  const MN = ['يناير', 'فبراير', 'مارس', 'أبريل', 'ماي', 'يونيو', 'يوليوز', 'غشت', 'شتنبر', 'أكتوبر', 'نونبر', 'دجنبر'];
+  const isAdm = () => { try{ return currentRole === 'admin' && !LS.locked; }catch(e){ return false; } };
+  const quarterly = () => { try{ return bqMemLoad().some(x=> /نظام\s*TVA\s*:?\s*فصلي/i.test(String(x.t || ''))); }catch(e){ return false; } };
+  const NOTE = ' — التواريخ آلية على أساس سنة مالية = سنة مدنية: تأكد من النص الرسمي (العطل والآحاد كتزحزح الأجل).';
+  function calc(){
+    const t0 = Date.parse(todayStr() + 'T00:00:00'), t1 = t0 + HOR * 864e5, out = [], b = new Date(t0), Y = b.getFullYear(), M = b.getMonth(), Q = quarterly();
+    const add = (key, date, title, note)=>{ const ts = Date.parse(date + 'T00:00:00'); if(ts >= t0 && ts <= t1) out.push({id: 'lg-' + key, date: date, title: title, note: note}); };
+    for(let k = -1; k <= 3; k++){
+      const d = new Date(Y, M + k, 1), y = d.getFullYear(), m = d.getMonth() + 1, pm = m === 1 ? 12 : m - 1, py = m === 1 ? y - 1 : y, ym = y + '' + pad(m), lm = MN[pm - 1] + ' ' + py;
+      add('cnss-' + ym, ymd(y, m, 10), 'CNSS: التصريح بالأجور والأداء (أجور ' + lm + ')', 'قبل 10 من الشهر (Damancom)' + NOTE);
+      add('irs-' + ym, ymd(y, m, lastDay(y, m)), 'IR على الأجور: التصريح والأداء (أجور ' + lm + ')', 'الاقتطاع من المنبع: قبل نهاية الشهر الموالي' + NOTE);
+      if(!Q) add('tva-' + ym, ymd(y, m, lastDay(y, m)), 'TVA: التصريح والأداء (عمليات ' + lm + ')', 'نظام شهري: قبل نهاية الشهر الموالي' + NOTE);
+      else { const qi = [1, 4, 7, 10].indexOf(m); if(qi >= 0) add('tva-' + ym, ymd(y, m, lastDay(y, m)), 'TVA الفصلية: التصريح والأداء (الفصل ' + [4, 1, 2, 3][qi] + ' ' + (m === 1 ? y - 1 : y) + ')', 'نظام فصلي: قبل نهاية الشهر الموالي للفصل' + NOTE); }
+    }
+    for(let y = Y - 1; y <= Y + 1; y++){
+      add('9421-' + y, ymd(y, 2, lastDay(y, 2)), 'التصريح السنوي بالأجور والمأجورين (état 9421) عن سنة ' + (y - 1), 'قبل نهاية فبراير' + NOTE);
+      add('isdecl-' + y, ymd(y, 3, 31), 'IS: التصريح بالنتيجة الجبائية وأداء الرصيد (سنة ' + (y - 1) + ')', 'قبل نهاية الشهر الثالث بعد الإقفال' + NOTE);
+      add('isac1-' + y, ymd(y, 3, 31), 'IS: الدفعة الاحتياطية 1 (25%)', 'أداء قبل نهاية الشهر الثالث من السنة المالية' + NOTE);
+      add('ago-' + y, ymd(y, 6, 30), 'AGO: المصادقة على حسابات ' + (y - 1) + ' (آخر أجل 6 أشهر بعد الإقفال)', 'الجمع العام العادي السنوي' + NOTE);
+      add('isac2-' + y, ymd(y, 6, 30), 'IS: الدفعة الاحتياطية 2 (25%)', 'أداء قبل نهاية الشهر السادس من السنة المالية' + NOTE);
+      add('etats-' + y, ymd(y, 7, 31), 'إيداع القوائم التركيبية بالسجل التجاري (داخل شهر من المصادقة، تقريبي)', 'يتحسب من تاريخ المصادقة الفعلية فالـAGO' + NOTE);
+      add('isac3-' + y, ymd(y, 9, 30), 'IS: الدفعة الاحتياطية 3 (25%)', 'أداء قبل نهاية الشهر التاسع من السنة المالية' + NOTE);
+      add('isac4-' + y, ymd(y, 12, 31), 'IS: الدفعة الاحتياطية 4 (25%)', 'أداء قبل نهاية الشهر الثاني عشر من السنة المالية' + NOTE);
+    }
+    return out;
+  }
+  function decorate(a, days){
+    const ds = Array.from(new Set((days || []).map(Number).filter(x=> x > 0 && x <= 365))).sort((x, y)=> y - x).slice(0, 6); if(!ds.length) return a;
+    a.ob = true; a.lead = ds.map(d=> d * 1440);
+    a.alarms = ds.map(d=> '-P' + d + 'D').concat(['-PT1H']);
+    a.alarmMin = ds.filter(d=> d <= 28).slice(0, 4).map(d=> d * 1440).concat([60]);   // Google Calendar كيقبل حتى 4 أسابيع و5 تنبيهات
+    const diff = (Date.parse(a.dt) - Date.now()) / 60000; a.ls = {}; a.lead.forEach(m=> { if(diff <= m) a.ls[m] = true; });   // اللي فات ما كيتنبهش بيه دفعة وحدة
+    return a;
+  }
+  function tick(a, diff){
+    if(!Array.isArray(a.lead) || !a.lead.length) return false;
+    const ls = a.ls || (a.ls = {}), m = a.lead.filter(x=> diff <= x).sort((x, y)=> x - y)[0];
+    if(m == null || ls[m]) return false;
+    a.lead.forEach(x=> { if(x >= m) ls[x] = true; });
+    const dd = Math.max(1, Math.round(diff / 1440));
+    try{ apptShowNotification('📅 باقي ' + (dd === 1 ? 'يوم' : (dd === 2 ? 'يومين' : (dd <= 10 ? dd + ' أيام' : dd + ' يوم'))) + ': ' + a.title, a.notes || '', 'appt-lead-' + a.id + '-' + m); }catch(e){}
+    return true;
+  }
+  function sync(){
+    if(!isAdm()) return;
+    let seen; try{ seen = JSON.parse(LS.getItem(SEEN) || '[]'); }catch(e){ seen = []; } if(!Array.isArray(seen)) seen = [];
+    const sset = new Set(seen), ap = loadAppts(); let chg = false;
+    calc().forEach(it=>{
+      if(sset.has(it.id) || ap.some(a=> a.id === it.id)) return;   // اللي تمسح من المواعيد ما كيتعاودش
+      ap.push(decorate({id: it.id, title: '🏛 ' + it.title, dt: it.date + 'T09:00', notes: it.note, done: false, notified: false, lg: true}, LEADS));
+      sset.add(it.id); chg = true;
+    });
+    if(!chg) return;
+    saveAppts(ap); try{ safeSetItem(SEEN, JSON.stringify(Array.from(sset).slice(-400))); }catch(e){}
+    try{ if(document.getElementById('viewAppt') && document.getElementById('viewAppt').classList.contains('active')) renderAppts(); }catch(e){}
+    try{ if(getGcalClientId()) gcalSyncPending(false); }catch(e){}
+  }
+  function upcoming(){
+    const now = Date.now(), r = {late: [], soon: [], week: []};
+    loadAppts().forEach(a=>{
+      if(!a || a.done || a.chq) return; const t = Date.parse(a.dt); if(isNaN(t)) return;
+      const o = {a: a, t: t, days: Math.ceil((t - now) / 864e5), ago: Math.max(0, Math.floor((now - t) / 864e5))};
+      if(t < now - 60e3){ if(o.ago <= 90) r.late.push(o); }
+      else if(a.ob || a.lg){ if(o.days <= HOR) r.soon.push(o); }
+      else if(o.days <= 7) r.week.push(o);
+    });
+    r.late.sort((x, y)=> x.t - y.t); r.soon.sort((x, y)=> x.t - y.t); r.week.sort((x, y)=> x.t - y.t);
+    return r;
+  }
+  const dw = n => n === 1 ? 'يوم' : (n === 2 ? 'يومين' : (n >= 3 && n <= 10 ? n + ' أيام' : n + ' يوم'));
+  const nm = a => String(a.title || '').replace(/^🏛\s*/, '');
+  const when = o => (o.days <= 0 ? 'اليوم' : (o.days === 1 ? 'غدا' : 'بعد ' + dw(o.days))) + ' (' + String(o.a.dt).slice(0, 10) + ')';
+  const lateTx = o => o.ago < 1 ? 'اليوم' : 'منذ ' + dw(o.ago);
+  function text(cp){
+    if(!isAdm()) return '';
+    const u = upcoming(), n = cp ? 4 : 8, L = ['\n\n[المهل والالتزامات والمهام المفتوحة — محسوبة بالكود من لائحة المواعيد، اليوم ' + todayStr() + ']'];
+    if(!u.late.length && !u.soon.length && !u.week.length) return L[0] + '\nما كاين حتى مهلة ولا مهمة مفتوحة فالأفق.';
+    if(u.late.length) L.push('⛔ متأخرة (ما تعلّمتش منجزة):\n' + u.late.slice(0, n).map(o=> '- ' + nm(o.a) + ' — ' + lateTx(o)).join('\n'));
+    if(u.soon.length) L.push('📅 مهل والتزامات قادمة:\n' + u.soon.slice(0, n).map(o=> '- ' + nm(o.a) + ' — ' + when(o)).join('\n'));
+    if(u.week.length) L.push('🗓 مواعيد ومهام هاد الأسبوع:\n' + u.week.slice(0, n).map(o=> '- ' + nm(o.a) + ' — ' + when(o)).join('\n'));
+    L.push(cp ? 'إلا كاين ⛔ ولا مهلة ≤ 7 أيام بدا جوابك بسطر تنبيه.' : 'إلا كاين ⛔ ولا مهلة ≤ 7 أيام بدا جوابك بسطر تنبيه قصير. المهام المفتوحة = المواعيد غير المنجزة: ذكّر بها إلا تعلق الأمر. المهل القانونية آلية (سنة مالية = سنة مدنية، TVA شهرية؛ إلا ذكر المدير نظام آخر سجلو بالذاكرة بعبارة «نظام TVA: فصلي»)، وتأكد من النص الرسمي.');
+    return L.join('\n');
+  }
+  function brief(){
+    if(!isAdm()) return '';
+    const u = upcoming(), L = [];
+    u.late.slice(0, 5).forEach(o=> L.push('⛔ ' + nm(o.a) + ' — ' + lateTx(o)));
+    u.soon.filter(o=> o.days <= 14).slice(0, 6).forEach(o=> L.push('📅 ' + nm(o.a) + ' — ' + when(o)));
+    u.week.filter(o=> o.days <= 3).slice(0, 4).forEach(o=> L.push('🗓 ' + nm(o.a) + ' — ' + when(o)));
+    return L.length ? '📅 مهل ومهام مفتوحة:\n' + L.join('\n') : '';
+  }
+  function briefHtml(){
+    const t = brief(); if(!t) return '';
+    const L = t.split('\n').slice(1);
+    return '<div style="margin-bottom:6px;"><b>📅 مهل ومهام مفتوحة</b><ul style="margin:2px 18px 0; padding:0; line-height:1.7;">' + L.map(x=> '<li dir="auto">' + escapeHtml(x) + '</li>').join('') + '</ul></div>';
+  }
+  window.ALIOUA_LG = {calc: calc, sync: sync, decorate: decorate, tick: tick, text: text, brief: brief, briefHtml: briefHtml, upcoming: upcoming};
+  try{ const _b = bootAfterUnlock; bootAfterUnlock = function(){ const r = _b.apply(this, arguments); setTimeout(function(){ try{ sync(); }catch(e){ console.error('روزنامة المهل:', e); } }, 5000); return r; }; }catch(e){}
+  setTimeout(function(){ try{ sync(); }catch(e){} }, 9000);
+  setInterval(function(){ try{ sync(); }catch(e){} }, 6 * 3600e3);
 })();
 </script>
 
@@ -18597,6 +18788,7 @@ function _islamRule(msgs){ return YUNUS_ISLAM_RULE + _islamGreetHint(msgs); }
       var t30 = t - 30 * 60000;
       if(t30 > now + 5000) items.push({id: idFor(a.id, 0), title: '⏰ بعد 30 دقيقة: ' + a.title, body: a.notes || '', schedule: {at: new Date(t30), allowWhileIdle: true}, channelId: 'appts'});
       if(t > now + 5000) items.push({id: idFor(a.id, 1), title: '⏰ حان موعدك: ' + a.title, body: a.notes || 'الموعد الآن', schedule: {at: new Date(t), allowWhileIdle: true}, channelId: 'appts'});
+      (a.lead || []).forEach(function(m){ var tm = t - m * 60000; if(tm > now + 5000) items.push({id: idFor(a.id + '#' + m, 0), title: '📅 باقي ' + (function(n){ return n === 1 ? 'يوم' : (n === 2 ? 'يومين' : (n <= 10 ? n + ' أيام' : n + ' يوم')); })(Math.round(m / 1440)) + ': ' + a.title, body: a.notes || '', schedule: {at: new Date(tm), allowWhileIdle: true}, channelId: 'appts'}); });
     });
     items.sort(function(x, y){ return x.schedule.at - y.schedule.at; });
     try{
