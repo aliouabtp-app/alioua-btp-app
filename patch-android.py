@@ -7,7 +7,10 @@ for perm in ['android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO
         s = s.replace('</manifest>', '    <uses-permission android:name="%s" />\n</manifest>' % perm)
 if 'SCHEDULE_EXACT_ALARM' not in s:
     s = s.replace('</manifest>', '    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />\n</manifest>')
-s = s.replace('android:allowBackup="false"', 'android:allowBackup="true"')
+# إصلاح أمني: قالب Capacitor يأتي بـ allowBackup="true"، ما يسمح بنسخ بيانات التطبيق خارج الهاتف (adb / نسخ سحابي). نفرض false.
+s, n = re.subn(r'android:allowBackup="(true|false)"', 'android:allowBackup="false"', s)
+if not n:
+    s = s.replace('<application', '<application android:allowBackup="false"', 1)
 open(mf, 'w', encoding='utf-8').write(s)
 
 # ---------------- 2) Signature + versionCode qui grandit (la mise à jour s'installe par-dessus, données conservées) ----------------
